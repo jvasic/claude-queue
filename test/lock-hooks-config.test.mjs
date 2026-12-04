@@ -244,3 +244,21 @@ test('safety: only workers are held to it, a "> free:" task and safety_hooks fal
   cli(['config', 'set', 'safety_hooks', 'false'], root)
   assert.equal(push({ agent_id: 'a1' }), 'allow')
 })
+
+test('usage pause: the setting, and limit status and clear', () => {
+  const root = repo({})
+  assert.match(cli(['config', 'show'], root).out, /usage_pause_percent = 95%/)
+  assert.equal(cli(['config', 'set', 'usage_pause_percent', '101'], root).code, 1)
+  assert.equal(cli(['config', 'set', 'usage_pause_percent', '0'], root).code, 0)
+  assert.match(cli(['config', 'show'], root).out, /usage_pause_percent = 0 \(off\)/)
+  assert.match(cli(['limit', 'status'], root).out, /^RUNNING usage pause off/)
+  cli(['config', 'set', 'usage_pause_percent', '95'], root)
+  assert.match(cli(['limit', 'status'], root).out, /^RUNNING pauses at 95%/)
+  const pause = { kind: 'five_hour', percent: 98.4, resetsAt: '2026-12-04T15:00:00.000Z', since: '2026-12-04T12:10:00.000Z' }
+  fs.writeFileSync(q(root, '.limit-pause'), JSON.stringify(pause))
+  assert.match(cli(['limit', 'status'], root).out, /^PAUSED 5-hour limit at 98.4% since .* until 2026-12-04T15:00:00.000Z; pauses at 95%/)
+  assert.match(cli(['limit', 'clear'], root).out, /^CLEARED/)
+  assert.equal(fs.existsSync(q(root, '.limit-pause')), false)
+  assert.match(cli(['limit', 'clear'], root).out, /^NOT PAUSED/)
+  assert.equal(cli(['limit', 'nonsense'], root).code, 2)
+})

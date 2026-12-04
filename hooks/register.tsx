@@ -1,6 +1,6 @@
-import type { AgentInfo, EngineInterface, Register, Timer, ToolCallInput } from 'claude-code'
+import type { AgentInfo, EngineInterface, Register, SessionRateLimit, Timer, ToolCallInput } from 'claude-code'
 
-import type { PeerSession, QueueTask, ToolSeen } from '../types'
+import type { LimitPause, PeerSession, QueueTask, ToolSeen } from '../types'
 
 // Live pane for the coordinator session. It wakes only when this session's own
 // `queue.mjs lock acquire` succeeds (or, after a restart or reload, when the lock's marker
@@ -8,6 +8,11 @@ import type { PeerSession, QueueTask, ToolSeen } from '../types'
 // refreshes the lock every minute, lists this session's background agents (the workers),
 // remembers each worker's last tool call, and lists the user's other sessions as ListAgents
 // shows them. In every other session it does nothing but register /queue-panel.
+//
+// It also watches the account's usage limits (the 5-hour and weekly windows). When one reaches
+// usage_pause_percent it writes .claude/queue/.limit-pause, refuses new agents, and asks the
+// coordinator to pause the queue; once that window has reset it removes the file and asks the
+// coordinator to resume.
 
 const PANE = 'queue'
 const DIR = ['.claude', 'queue']
@@ -24,6 +29,16 @@ const now = { plugin: 'task-queue', key: 'now' } as const
 const nickname = { plugin: 'task-queue', key: 'nickname' } as const
 const sessions = { plugin: 'task-queue', key: 'sessions' } as const
 const queueError = { plugin: 'task-queue', key: 'queueError' } as const
+const limitPause = { plugin: 'task-queue', key: 'limitPause' } as const
+
+// usage_pause_percent from config.json, reread each refresh; 0 turns the pause off.
+const DEFAULT_PAUSE_AT = 95
+let pauseAt = DEFAULT_PAUSE_AT
+// A window's reset time is when it starts over; the resume waits a minute past it, so the
+// first request after it meets the new window.
+const RESUME_GRACE_MS = 60_000
+// One pause or resume at a time: the timer and session.measure can see the same reading.
+let switching = false
 
 // ListAgents is asked every SESSION_EVERY refreshes, not every refresh.
 const SESSION_EVERY = 5
@@ -78,6 +93,54 @@ export function parseQueue(text: string): QueueTask[] {
   flush()
   return found
 }
+
+const WINDOW_NAMES: Record<string, string> = { five_hour: '5-hour', seven_day: 'weekly' }
+
+export function windowName(kind: string): string {
+  return WINDOW_NAMES[kind] ?? kind
+}
+
+const resetTime = (l: SessionRateLimit): number => (l.resetsAt === undefined ? NaN : Date.parse(l.resetsAt))
+
+// The pause the readings call for, or undefined. A window counts when it is at or past the
+// threshold and its reading is current: a reading whose reset time has passed was taken before
+// that reset, so it says nothing about the window now. With several windows over, the pause
+// lasts until the last of them resets; a window with no reset time keeps it until it is lifted.
+export function overLimit(
+  limits: readonly SessionRateLimit[],
+  threshold: number,
+  nowMs: number,
+): LimitPause | undefined {
+  if (!(threshold > 0)) return undefined
+  const over = limits.filter(l => l.percentUsed >= threshold && !(resetTime(l) <= nowMs))
+  if (over.length === 0) return undefined
+  const since = new Date(nowMs).toISOString()
+  const open = over.find(l => Number.isNaN(resetTime(l)))
+  if (open) return { kind: open.kind, percent: open.percentUsed, since }
+  const last = over.reduce((a, b) => (resetTime(b) > resetTime(a) ? b : a))
+  return { kind: last.kind, percent: last.percentUsed, resetsAt: last.resetsAt, since }
+}
+
+// Whether the pause's window reset a minute ago or more.
+export function resumeDue(pause: LimitPause, nowMs: number): boolean {
+  if (pause.resetsAt === undefined) return false
+  const t = Date.parse(pause.resetsAt)
+  return !Number.isNaN(t) && nowMs >= t + RESUME_GRACE_MS
+}
+
+export function pausePrompt(pause: LimitPause, threshold: number): string {
+  const until = pause.resetsAt
+    ? `It resets at ${pause.resetsAt}; the queue resumes by itself after that.`
+    : 'The reading gave no reset time, so the queue stays paused until the user lifts it.'
+  return [
+    `[task-queue] Usage limit: the ${windowName(pause.kind)} window is at ${pause.percent}% (the queue pauses at ${threshold}%).`,
+    until,
+    'Pause the queue now, as the "Usage limit pause" section of the queue-start skill says: no new workers or merge agents, running workers save a WIP commit and stop, their tasks are tagged [paused]. Keep the lock.',
+  ].join(' ')
+}
+
+export const RESUME_PROMPT =
+  '[task-queue] The usage limit has reset. Resume the queue, as the "Usage limit pause" section of the queue-start skill says: [paused] tasks first, then the waiting ones, within max_workers.'
 
 function describeCall(e: ToolCallInput): string {
   const short = (s: string): string => (s.length > 90 ? s.slice(0, 89) + '...' : s)
@@ -154,8 +217,12 @@ async function refresh($: EngineInterface): Promise<void> {
     await $.state.set(queueError, why)
   }
   try {
-    const cfg = JSON.parse(await $.fs.read(await queueFile($, 'config.json'))) as { max_workers?: number }
+    const cfg = JSON.parse(await $.fs.read(await queueFile($, 'config.json'))) as {
+      max_workers?: number
+      usage_pause_percent?: number
+    }
     if (typeof cfg.max_workers === 'number') await $.state.set(maxWorkers, cfg.max_workers)
+    pauseAt = typeof cfg.usage_pause_percent === 'number' ? cfg.usage_pause_percent : DEFAULT_PAUSE_AT
   } catch {
     // Keep the last value.
   }
@@ -165,9 +232,69 @@ async function refresh($: EngineInterface): Promise<void> {
   for (const a of agents) if (seen[a.id] === undefined) seen[a.id] = t
   await $.state.set(firstSeen, seen)
   await $.state.set(now, t)
+  try {
+    await checkUsage($, (await $.session.usage()).rateLimits)
+  } catch {
+    // No reading this time: the next refresh or measurement tries again.
+  }
   if (ticks % LOCK_EVERY === 0) await refreshLock($)
   if (ticks++ % SESSION_EVERY === 0) await refreshSessions($, agents)
   await fitHeight($)
+}
+
+async function readPause($: EngineInterface): Promise<LimitPause | null> {
+  try {
+    const p = JSON.parse(await $.fs.read(await queueFile($, '.limit-pause'))) as LimitPause
+    return typeof p?.kind === 'string' ? p : null
+  } catch {
+    return null
+  }
+}
+
+// The file is the record: the pane follows it, so `limit clear` and a new coordinator see the
+// same pause. Only the coordinator's pane pauses or resumes the queue.
+async function checkUsage($: EngineInterface, limits: readonly SessionRateLimit[]): Promise<void> {
+  if ((await $.state.get(isActive)).value !== true || switching) return
+  switching = true
+  try {
+    const t = await $.clock.now()
+    const current = await readPause($)
+    if (current !== null) {
+      if (resumeDue(current, t)) {
+        // Resume only once the pause is cleared (an empty file reads as none): a pause left
+        // behind would resume the queue again at every refresh.
+        const file = await queueFile($, '.limit-pause')
+        const cleared = await $.fs.write(file, '').then(() => true, () => false)
+        if (!cleared) {
+          await $.state.set(limitPause, current)
+          return
+        }
+        try {
+          await $.fs.remove(file)
+        } catch {
+          // The empty file already reads as no pause.
+        }
+        await $.state.set(limitPause, null)
+        $.ui.toast('Usage limit reset: the queue resumes.')
+        void $.prompt.submit({ text: RESUME_PROMPT }).catch(() => {})
+      } else {
+        await $.state.set(limitPause, current)
+      }
+      return
+    }
+    const pause = overLimit(limits, pauseAt, t)
+    if (pause === undefined) {
+      await $.state.set(limitPause, null)
+      return
+    }
+    await $.fs.write(await queueFile($, '.limit-pause'), JSON.stringify(pause) + '\n')
+    await $.state.set(limitPause, pause)
+    $.ui.toast(`Usage limit: ${windowName(pause.kind)} window at ${pause.percent}%. Pausing the queue.`)
+    // Into the running turn if there is one, so no new worker starts in the meantime.
+    void $.prompt.submit({ text: pausePrompt(pause, pauseAt), wait: false }).catch(() => {})
+  } finally {
+    switching = false
+  }
 }
 
 // Keeps the lock fresh while this session holds it. If the marker names another session, a
@@ -305,6 +432,12 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // Pushed when a usage window moves a whole point: sooner than the next refresh.
+  on('session.measure', async ($, e, next) => {
+    void checkUsage($, e.rateLimits).catch(() => {})
+    return next(e)
+  })
+
   on('command.run', { command: 'queue-panel' }, async $ => {
     if ((await $.state.get(isActive)).value === true || (await holdsLock($))) {
       await activate($)
@@ -314,6 +447,17 @@ export const register: Register = on => {
   })
 
   on('tool.call', async ($, e, next) => {
+    // While the queue is paused for the usage limit, no new worker, merge agent or subagent
+    // starts in this session. Only the coordinator's pane ever sets the pause.
+    if (e.tool === 'Agent') {
+      const pause = (await $.state.get(limitPause)).value
+      if (pause && (await $.state.get(isActive)).value === true) {
+        const until = pause.resetsAt ? ` until ${pause.resetsAt}` : ' until the user lifts it'
+        return {
+          deny: `The queue is paused for the usage limit (${windowName(pause.kind)} window at ${pause.percent}%)${until}. Start no agents until it resumes.`,
+        }
+      }
+    }
     // The bookkeeping never holds up or fails a tool call.
     if (e.agentId !== undefined) {
       void recordTool($, e.agentId, describeCall(e)).catch(() => {})
@@ -342,6 +486,11 @@ export const register: Register = on => {
     const cap = (await $.state.get(maxWorkers)).value ?? 4
     const peers = (await $.state.get(sessions)).value ?? []
     const stale = (await $.state.get(queueError)).value ?? ''
+    const pause = (await $.state.get(limitPause)).value ?? null
+    const pauseText = pause
+      ? `Paused: ${windowName(pause.kind)} usage at ${pause.percent}%, ` +
+        (pause.resetsAt ? `resumes after ${pause.resetsAt.slice(0, 16).replace('T', ' ')} UTC` : 'until lifted')
+      : ''
     const agents: AgentInfo[] = (await $.agent.list()).filter(a => !ENDED.includes(a.status))
     // Outside the terminal bodyColumns is only a guess (far too small in the VS Code panel),
     // so there the columns stack, nothing is cut here, and each row truncates at the real edge.
@@ -469,7 +618,7 @@ export const register: Register = on => {
         : columns === 2
           ? Math.max(1 + workerRows, tasksRows + sessionRows)
           : 1 + workerRows + tasksRows + sessionRows
-    wantedRows = 1 + (stale === '' ? 0 : 1) + tallest
+    wantedRows = 1 + (stale === '' ? 0 : 1) + (pause ? 1 : 0) + tallest
 
     return (
       <Box flexDirection="column">
@@ -481,6 +630,11 @@ export const register: Register = on => {
         {stale !== '' && (
           <Text color="warning" wrap="truncate-end">
             {cut(`Not updating: ${stale}`, body)}
+          </Text>
+        )}
+        {pause && (
+          <Text color="warning" wrap="truncate-end">
+            {cut(pauseText, body)}
           </Text>
         )}
         {columns === 3 && (

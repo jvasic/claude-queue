@@ -1,6 +1,6 @@
 ---
 name: queue-options
-description: Show and change the task queue settings in .claude/queue/config.json, one line of explanation each - max workers, model rules, branch prefix, base branch, checks, check environment, import checks, worktree links, lock timeout, safety hooks, helpers. Use when the user types /queue-options or asks to change a queue setting.
+description: Show and change the task queue settings in .claude/queue/config.json, one line of explanation each - max workers, model rules, branch prefix, base branch, checks, check environment, import checks, worktree links, lock timeout, usage-limit pause, safety hooks, helpers. Use when the user types /queue-options or asks to change a queue setting.
 argument-hint: "[setting value]"
 ---
 
@@ -14,7 +14,7 @@ changes one, or that they can describe the change in words.
 **A change** (`/queue-options max_workers 6`, "use sonnet for workers", "add a lint check"):
 
 - For a single value (`max_workers`, `models.merge`, `branch_prefix`, `base_branch`, `venv`,
-  `lock_stale_hours`, `safety_hooks`): `Q config set <key> <value>`. It refuses a value of
+  `lock_stale_hours`, `usage_pause_percent`, `safety_hooks`): `Q config set <key> <value>`. It refuses a value of
   the wrong kind and says what it expects.
 - For a list or an object (`model_rules`, `checks.changed`, `checks.full`, `check_env`,
   `import_checks`, `worktree_links`, `one_at_a_time`, `notes`, `helpers`, `safety_allow`):

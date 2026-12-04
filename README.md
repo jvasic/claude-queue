@@ -114,6 +114,11 @@ you ──> coordinator session ──> .claude/queue/queue.md
   branch and pushing are yours.
 - **Closing.** `/queue-close` has every running worker save a `WIP:` commit and report what is
   done and what remains. The next `/queue-start` resumes those tasks first.
+- **Usage limits.** The pane watches your 5-hour and weekly usage limits. When one reaches
+  `usage_pause_percent` (95% by default), no new worker or merge agent can start, running
+  workers save a `WIP:` commit, and their tasks are marked `[paused]`; the coordinator keeps
+  the lock. A minute after that window resets, the coordinator resumes them. The pause is
+  kept in `.claude/queue/.limit-pause`, so a new `/queue-start` waits too.
 - **Helpers.** Your other open sessions can take work the workers should not have access for,
   such as server work. Tell the coordinator which session is for what.
 - **Other sessions** in the repository get a four-line note at start (from the plugin's
@@ -146,6 +151,7 @@ instructions in [docs/worker.md](docs/worker.md).
 | `worktree_links` | `[]` | Ignored folders linked (junctions on Windows, symlinks elsewhere) and ignored files copied from the main tree into each worktree. An entry git does not ignore is not linked. |
 | `venv` | `".venv"` | Python virtualenv whose `bin` (`Scripts` on Windows) is put first on `PATH` for checks; `""` for none. |
 | `lock_stale_hours` | `4` | A coordinator lock not refreshed for this long is ignored. |
+| `usage_pause_percent` | `95` | When the 5-hour or weekly usage limit reaches this percent, the queue pauses until it resets. `0` turns it off. |
 | `one_at_a_time` | `[]` | Kinds of task that never run two at once, e.g. `"tasks that add a database migration"`. |
 | `notes` | `[]` | Repo rules passed to every worker and merge agent. |
 | `helpers` | `[]` | `[{ "name": "<session name>", "for": "<what to send it>" }]`. |

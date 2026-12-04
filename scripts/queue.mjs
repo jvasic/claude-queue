@@ -5,6 +5,7 @@
 //   queue.mjs root                                  print the main working tree
 //   queue.mjs init [--preset none|python|node|mixed]
 //   queue.mjs lock status|acquire|refresh|release
+//   queue.mjs limit status|clear                    the usage-limit pause
 //   queue.mjs worktree create --slug <s> [--base <ref>] [--resume]
 //   queue.mjs worktree remove|path|link --slug <s> [--kind task|merge]
 //   queue.mjs check --worktree <path> [--tests <a,b>] [--base <ref>]
@@ -16,6 +17,7 @@ import { describe, getPath, loadConfig, parseValue, setSetting } from './lib/con
 import { check, runFull, waitFull } from './lib/check.mjs'
 import { handle, readStdin } from './lib/hooks.mjs'
 import { init } from './lib/init.mjs'
+import { limit } from './lib/limit.mjs'
 import { lock } from './lib/lock.mjs'
 import { QueueError, mainRoot } from './lib/repo.mjs'
 import { create, link, remove, worktreePath } from './lib/worktree.mjs'
@@ -24,6 +26,7 @@ const USAGE = `usage: queue.mjs <command>
   root
   init [--preset none|python|node|mixed]
   lock status|acquire|refresh|release
+  limit status|clear
   worktree create --slug <slug> [--base <ref>] [--resume]
   worktree remove --slug <slug> [--kind task|merge] [--discard]
   worktree path|link --slug <slug> [--kind task|merge]
@@ -79,6 +82,11 @@ async function main(argv) {
       return 0
     case 'lock': {
       const [line, code] = lock(mainRoot(), words[0])
+      say(line)
+      return code
+    }
+    case 'limit': {
+      const [line, code] = limit(mainRoot(), words[0])
       say(line)
       return code
     }

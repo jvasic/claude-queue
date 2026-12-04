@@ -18,6 +18,7 @@ carry a copy, merges never see it, and no tracked file changes.
 | `git-hooks/` | The commit guard the task worktrees use. |
 | `.running` | The coordinator lock. Never edit. |
 | `.runner-session` | The coordinator's session id, for the SessionEnd hook. Never edit. |
+| `.limit-pause` | Present while the queue is paused for the usage limit: the window, its percent, when it resets. Written by the pane, and emptied or removed when the limit resets (empty means no pause); `queue.mjs limit status` shows it, `limit clear` lifts it. |
 
 ## queue.md
 
@@ -33,7 +34,7 @@ records the result. Edit the file by hand only when no coordinator runs.
   | `[notes]` | The coordinator's own state notes, kept as the first block. Never a task: never started, never cleared, not counted. Read first by every new coordinator. |
   | `[running]` | A worker is on it. |
   | `[question]` | Its worker stopped on a question for the user and waits for the answer. |
-  | `[paused]` | Set aside by `/queue-close`, its work saved as a `WIP:` commit. Resumed first by the next coordinator. |
+  | `[paused]` | Set aside by `/queue-close` or the usage-limit pause, its work saved as a `WIP:` commit. Resumed first by the next coordinator, or when the limit resets. |
   | `[done]` | Committed on its branch. |
   | `[blocked]` | Could not be done as written; the reason is under the title. |
   | `[failed]` | Checks could not be made green; the output is summarised in `log.md`. |

@@ -22,6 +22,9 @@ STATUS     Ask "status". /queue-panel opens the live pane.
 HOLD       "Keep it for later" holds a task. "Cancel it" skips it.
 MERGE      Say "merge everything done" (goes into a batch branch), or /queue-merge <branch>.
 CLEAR      /queue-clear (merged and cancelled tasks). /queue-clear all also takes unmerged.
+LIMITS     When the 5-hour or weekly usage limit reaches 95% (usage_pause_percent in
+           /queue-options; 0 is off), workers save their work and the queue pauses. It
+           resumes by itself once the limit resets.
 CLOSE      /queue-close before you close the session: workers save their work, tasks are
            marked [paused], and the next /queue-start resumes them.
 

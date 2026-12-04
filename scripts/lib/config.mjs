@@ -17,6 +17,7 @@ export const DEFAULTS = {
   branch_prefix: 'queue/',
   max_workers: 4,
   lock_stale_hours: 4,
+  usage_pause_percent: 95,
   model_rules: DEFAULT_MODEL_RULES,
   models: { merge: 'opus' },
   worktree_links: [],
@@ -45,6 +46,7 @@ export const SETTINGS = [
   ['worktree_links', 'Ignored folders linked (ignored files copied) from the main tree into each worktree, e.g. .venv, node_modules, .env.'],
   ['venv', 'Python virtualenv folder whose bin directory is put first on PATH for checks; "" for none.'],
   ['lock_stale_hours', 'A coordinator lock not refreshed for this many hours is ignored.'],
+  ['usage_pause_percent', 'When the 5-hour or weekly usage limit reaches this percent, workers save their work and the queue pauses until the limit resets; 0 turns it off.'],
   ['one_at_a_time', 'Kinds of task that never run two at once, e.g. "tasks that add a database migration".'],
   ['notes', 'Repo rules passed to every worker and merge agent, one string each.'],
   ['helpers', 'Other open sessions and what to send them: [{ "name": ..., "for": ... }].'],
@@ -115,6 +117,8 @@ export function validate(key, value) {
   switch (key) {
     case 'max_workers':
       return Number.isInteger(value) && value >= 1 && value <= 20 ? '' : 'a whole number from 1 to 20'
+    case 'usage_pause_percent':
+      return typeof value === 'number' && value >= 0 && value <= 100 ? '' : 'a percent from 1 to 100, or 0 for off'
     case 'lock_stale_hours':
       return typeof value === 'number' && value > 0 ? '' : 'a number above 0'
     case 'branch_prefix':
@@ -203,6 +207,8 @@ export function describe(root) {
     } else if (key === 'check_env') {
       const entries = Object.entries(v)
       shown = entries.length === 0 ? '(none)' : entries.map(([k, x]) => `${k}=${x}`).join(', ')
+    } else if (key === 'usage_pause_percent') {
+      shown = v === 0 ? '0 (off)' : `${v}%`
     } else if (Array.isArray(v)) {
       shown = v.length === 0 ? '(none)' : v.join(', ')
     } else {

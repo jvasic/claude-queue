@@ -34,8 +34,11 @@ read diffs or run checks yourself: workers do, and you keep your own context sma
    `Resume: yes`, its `> done:` and `> remains:` lines in the brief and "continue from the
    WIP commit". Tag it
    `[running]` again and drop its `> done:` / `> remains:` lines. `max_workers` still holds.
-6. Tell the user in a few lines: counts per tag, open questions, paused tasks being resumed,
-   and that you are ready. Then start workers (below).
+   If `Q limit status` prints `PAUSED`, the queue is paused for the usage limit: resume
+   nothing and start no worker yet (see Usage limit pause).
+6. Tell the user in a few lines: counts per tag, open questions, paused tasks being resumed
+   (or that the queue waits for the usage limit, and until when), and that you are ready.
+   Then start workers (below).
 
 ## Each message from the user
 
@@ -67,6 +70,8 @@ Decide what it is. One message can be several of these.
 - **`/qw`**: run the `task-queue:qw` skill. `/qw <task>` starts one worker on it now, ahead
   of the waiting tasks; `/qw N <task>` splits the work into N tasks, each with its own
   worker; `/qw <session name>: <task>` is a one-off request to that session.
+- **`[task-queue] Usage limit ...`** or **`[task-queue] The usage limit has reset`** (sent by
+  the pane, not the user): see Usage limit pause.
 - Anything else: answer it briefly and keep coordinating.
 
 Requests that other sessions send you by SendMessage count as new work too. Tell the user in
@@ -74,7 +79,8 @@ one line which session sent what. Their questions back still go to the user.
 
 ## Starting workers
 
-Whenever fewer than `max_workers` workers are running and untagged tasks wait, start the next
+While the queue is paused for the usage limit, start nothing (see Usage limit pause).
+Otherwise, whenever fewer than `max_workers` workers are running and untagged tasks wait, start the next
 task in file order (read `config.json` again before starting a worker or a merge agent: the
 user may have changed it from another session) (tasks added with `/qw` are placed first, after the `[notes]` block), with
 these limits. Never start a `[held]` task on your own, whatever its place in the file. The
@@ -156,6 +162,41 @@ You are told automatically; never poll. Read the report block at the end of its 
   is, and say so.
 
 Then start the next workers.
+
+## Usage limit pause
+
+The pane watches the account's usage limits. When the 5-hour or weekly window reaches
+`usage_pause_percent` (95 by default; 0 is off), it writes `.claude/queue/.limit-pause`,
+refuses every new agent in this session, and sends you a prompt starting
+`[task-queue] Usage limit`. The last few percent are for saving work, so spend as little as
+you can:
+
+1. Start no worker or merge agent, and resume no worker, until the queue resumes.
+2. Send each `[running]` task's worker (SendMessage to its `> agent:` id): the usage limit is
+   near; commit what you have now as a `WIP:` commit on your branch, keep the worktree, end
+   your report with what is done and what remains, and stop. A running merge agent is told to
+   finish the branch it is on, commit it, and stop, reporting which branches it applied and
+   which it did not.
+3. As each answers, record the task as `/queue-close` step 3 says: tagged `[paused]`, with
+   `> branch:`, `> worktree:`, `> done:` and `> remains:`, its `> agent:` line dropped. A
+   worker that cannot be reached (its requests may already be refused) is recorded from its
+   branch and worktree, saying so. Record a merge agent's report as usual.
+4. Update the `[notes]` block (paused for the usage limit, until when) and append a `log.md`
+   entry: date, "paused: usage limit", one line per paused task with its branch.
+5. Tell the user in one line: the window, its percent, how many tasks are paused, and when
+   the queue resumes. Keep the lock and the pane: do not run `/queue-close`.
+
+While paused, keep taking the user's requests: new tasks are queued, answers to questions are
+written under them, but no worker starts or resumes. `Q limit status` shows the pause.
+
+When the prompt `[task-queue] The usage limit has reset` comes, resume: `[paused]` tasks first,
+as Start step 5 says, then `[running]` tasks whose worker is gone (restart them on their
+branch with `Resume: yes`), then answered questions, then waiting tasks, within
+`max_workers`. Say so in one line.
+
+If the user wants to go on before the reset, they raise or turn off `usage_pause_percent`
+(`/queue-options`), then `Q limit clear` lifts the pause; then resume as above. `Q limit clear`
+alone does not help while the reading is still over the setting: the pane pauses again.
 
 ## Answering workers yourself
 

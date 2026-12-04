@@ -1,7 +1,7 @@
 import type { On } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 
-import { findQueueDir, parseListing, parseQueue } from './register'
+import { RESUME_PROMPT, findQueueDir, overLimit, parseListing, parseQueue, pausePrompt, resumeDue } from './register'
 
 const QUEUE = [
   '---',
@@ -331,4 +331,104 @@ test('no .claude/queue/ anywhere up the tree finds nothing', async () => {
     '/home/.claude/queue/config.json',
     '/.claude/queue/config.json',
   ])
+})
+
+describe('usage limits', () => {
+  const now = Date.parse('2026-12-04T12:00:00Z')
+  const inAnHour = '2026-12-04T13:00:00Z'
+  const tomorrow = '2026-12-05T09:00:00Z'
+
+  test('no pause below the threshold, or with the pause off', async () => {
+    expect(overLimit([{ kind: 'five_hour', percentUsed: 97.9, resetsAt: inAnHour }], 98, now)).toBeUndefined()
+    expect(overLimit([{ kind: 'five_hour', percentUsed: 100, resetsAt: inAnHour }], 0, now)).toBeUndefined()
+    expect(overLimit([], 98, now)).toBeUndefined()
+  })
+
+  test('a window at the threshold pauses until it resets', async () => {
+    const p = overLimit([{ kind: 'five_hour', percentUsed: 98, resetsAt: inAnHour }], 98, now)
+    expect(p?.kind).toBe('five_hour')
+    expect(p?.resetsAt).toBe(inAnHour)
+    expect(p?.since).toBe('2026-12-04T12:00:00.000Z')
+  })
+
+  test('a reading from before its reset counts for nothing', async () => {
+    expect(overLimit([{ kind: 'five_hour', percentUsed: 99, resetsAt: '2026-12-04T11:59:00Z' }], 98, now)).toBeUndefined()
+  })
+
+  test('with two windows over, the later reset wins; no reset time holds it open', async () => {
+    const both = [
+      { kind: 'five_hour', percentUsed: 99, resetsAt: inAnHour },
+      { kind: 'seven_day', percentUsed: 98.5, resetsAt: tomorrow },
+    ]
+    expect(overLimit(both, 98, now)?.kind).toBe('seven_day')
+    const open = overLimit([...both, { kind: 'spend_limit', percentUsed: 100 }], 98, now)
+    expect(open?.kind).toBe('spend_limit')
+    expect(open?.resetsAt).toBeUndefined()
+  })
+
+  test('resume waits a minute past the reset, and never without a reset time', async () => {
+    const p = { kind: 'five_hour', percent: 98, resetsAt: inAnHour, since: '' }
+    expect(resumeDue(p, Date.parse(inAnHour))).toBe(false)
+    expect(resumeDue(p, Date.parse(inAnHour) + 60_000)).toBe(true)
+    expect(resumeDue({ kind: 'spend_limit', percent: 100, since: '' }, now + 1e9)).toBe(false)
+  })
+
+  test('the prompts name the window, the percent and the skill section', async () => {
+    const text = pausePrompt({ kind: 'seven_day', percent: 98.2, resetsAt: tomorrow, since: '' }, 98)
+    expect(text).toContain("weekly window is at 98.2% (the queue pauses at 98%)")
+    expect(text).toMatch(/Usage limit pause/)
+    expect(text).toMatch(new RegExp(tomorrow))
+    expect(RESUME_PROMPT).toMatch(/usage limit has reset/)
+  })
+})
+
+test('the coordinator pauses at the usage limit, refuses agents, and resumes after the reset', async ($, on) => {
+  const files: Record<string, string> = {
+    ...HELD,
+    '/repo/.claude/queue/config.json': '{"usage_pause_percent": 95}',
+    '/repo/.claude/queue/queue.md': QUEUE,
+  }
+  const seen = project(on, files)
+  const resetsAt = new Date(1000 + 20_000).toISOString()
+  let percent = 90
+  on('session.usage', () => ({
+    value: { startedAt: 0, context: {} as never, rateLimits: [{ kind: 'five_hour', percentUsed: percent, resetsAt }] },
+  }))
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(String((e as { text?: string }).text ?? ''))
+    return { value: undefined } as never
+  })
+  const prompts: string[] = []
+  on('prompt.submit', (_, e) => {
+    prompts.push(e.text)
+    return { text: e.text } as never
+  })
+  // The pane clears the file with an empty write before removing it.
+  const pauseFile = (): string => files['/repo/.claude/queue/.limit-pause'] ?? ''
+  await $.command.run(OPEN_PANE)
+  await seen.clock.advance(3_000)
+  expect(pauseFile()).toBe('')
+
+  percent = 95
+  await seen.clock.advance(3_000)
+  const pause = JSON.parse(pauseFile() || 'null')
+  expect(pause?.kind).toBe('five_hour')
+  expect(pause?.resetsAt).toBe(resetsAt)
+  expect(prompts.filter(p => p.includes('Usage limit:')).length).toBe(1)
+  const refused = await $.tool.call({ tool: 'Agent', description: 'x', prompt: 'y' } as never)
+  expect('deny' in refused ? refused.deny : '').toMatch(/paused for the usage limit/)
+
+  await seen.clock.advance(3_000)
+  expect(prompts.filter(p => p.includes('Usage limit:')).length).toBe(1)
+
+  // A minute past the reset: the stale 95% reading no longer counts, and the queue resumes.
+  await seen.clock.advance(80_000)
+  // The resume prompt waits for an idle session, which a test never has: the toast says it.
+  expect(pauseFile()).toBe('')
+  await seen.clock.advance(3_000)
+  expect(pauseFile()).toBe('')
+  expect(toasts.filter(t => t.includes('the queue resumes')).length).toBe(1)
+  const allowed = await $.tool.call({ tool: 'Agent', description: 'x', prompt: 'y' } as never)
+  expect('deny' in allowed).toBe(false)
 })
