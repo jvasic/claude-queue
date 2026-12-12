@@ -159,7 +159,7 @@ test('a paused task is its own tag, not waiting', async () => {
 // the files (to change them) and what the plugin wrote, opened and ran.
 type Seen = { writes: string[]; opened: number; renamed: string[]; clock: ReturnType<typeof mock.clock> }
 
-function project(on: On, files: Record<string, string>): Seen {
+function project(on: On, files: Record<string, string>, agents: () => unknown[] = () => []): Seen {
   const seen: Seen = { writes: [], opened: 0, renamed: [], clock: mock.clock(on, { now: 1000 }) }
   on('session.root', () => ({ value: '/repo' }))
   on('session.cwd', () => ({ value: '/repo/.claude/queue' }))
@@ -186,7 +186,7 @@ function project(on: On, files: Record<string, string>): Seen {
     seen.renamed.push(e.args)
     return { text: '' }
   })
-  on('agent.list', () => ({ value: [] }))
+  on('agent.list', () => ({ value: agents() as never }))
   on('ui.open', () => {
     seen.opened++
     return { value: { isPlaced: true } }
@@ -233,6 +233,24 @@ test('the pane reads the queue from the project root, not the working directory'
   expect(await ui.find({ type: 'Text', text: /Workers 0\/6/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /Not updating/ })).toBeUndefined()
   await ui.unmount()
+})
+
+test('a worker that handed back its report leaves the list, and returns when resumed', async ($, on) => {
+  let status = 'idle'
+  const files = { ...HELD, '/repo/.claude/queue/queue.md': QUEUE, '/repo/.claude/queue/config.json': '{}' }
+  const seen = project(on, files, () => [{ id: 'a1', description: 'Billing', type: 'general-purpose', status }])
+  await $.command.run(OPEN_PANE)
+  await $.tool.call({ tool: 'SubagentHandback', agentId: 'a1' } as never)
+  // The pane records the call without holding it up: let that finish.
+  await seen.clock.advance(3_000)
+  const done = await $.ui.mount(PANE_PROPS)
+  expect(await done.find({ type: 'Text', text: /Workers 0\/4/ })).toBeDefined()
+  await done.unmount()
+
+  status = 'running'
+  const resumed = await $.ui.mount(PANE_PROPS)
+  expect(await resumed.find({ type: 'Text', text: /Workers 1\/4/ })).toBeDefined()
+  await resumed.unmount()
 })
 
 test('a queue file that cannot be read is shown as stale, with its path', async ($, on) => {

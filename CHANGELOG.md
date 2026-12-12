@@ -1,12 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 - 2026-12-12
 
 - Usage-limit pause: when the 5-hour or weekly usage limit reaches `usage_pause_percent`
   (95 by default, 0 for off), the pane blocks new agents and the coordinator has running
   workers save `WIP:` commits; their tasks are tagged `[paused]` and the lock is kept. A
   minute after the window resets the queue resumes by itself. `queue.mjs limit status|clear`
   shows or lifts the pause.
+- Finished workers no longer linger in the pane: workers and merge agents stop their background
+  commands before reporting, and the pane drops an agent once it has handed back its report.
 
 ## 0.2.0 - 2026-11-25
 

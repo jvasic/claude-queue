@@ -102,6 +102,10 @@ and what remains.
 
 ## Report
 
+First stop every background command you started (TaskStop), including one that moved itself
+to the background, such as a test or wait loop: a leftover shell keeps you listed as a
+running worker.
+
 End with exactly this block and nothing after it:
 
 ```

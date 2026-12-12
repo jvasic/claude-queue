@@ -17,6 +17,8 @@ import type { LimitPause, PeerSession, QueueTask, ToolSeen } from '../types'
 const PANE = 'queue'
 const DIR = ['.claude', 'queue']
 const ENDED = ['completed', 'failed', 'killed']
+// The tool a background agent delivers its final report with.
+const HANDBACK = 'SubagentHandback'
 const TICK_MS = 3000
 const LOCK_EVERY = 20 // ticks: the lock is refreshed every minute
 
@@ -491,7 +493,11 @@ export const register: Register = on => {
       ? `Paused: ${windowName(pause.kind)} usage at ${pause.percent}%, ` +
         (pause.resetsAt ? `resumes after ${pause.resetsAt.slice(0, 16).replace('T', ' ')} UTC` : 'until lifted')
       : ''
-    const agents: AgentInfo[] = (await $.agent.list()).filter(a => !ENDED.includes(a.status))
+    // An agent that handed back its report is finished, even while a background shell it left
+    // behind keeps it listed. A resumed one is running again, so it shows.
+    const agents: AgentInfo[] = (await $.agent.list()).filter(
+      a => !ENDED.includes(a.status) && (a.status === 'running' || tools[a.id]?.text !== HANDBACK),
+    )
     // Outside the terminal bodyColumns is only a guess (far too small in the VS Code panel),
     // so there the columns stack, nothing is cut here, and each row truncates at the real edge.
     const native = e.surface !== 'terminal'

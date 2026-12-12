@@ -81,7 +81,9 @@ the repo's `CLAUDE.md` and `AGENTS.md`.
    The target branch stays. If it prints `FAILED`, report that line and leave the tree.
 8. **Report.** `git log --oneline <old target head>..<target>`, one line per branch
    (committed and deleted, resolved and committed, conflicted, or not reached), and the full
-   suite result. On a conflict, the path of the tree left with it.
+   suite result. On a conflict, the path of the tree left with it. As a merge agent, first stop
+   every background command you started (TaskStop), such as a wait loop that moved itself to
+   the background: a leftover shell keeps you listed as running.
 
 Commit only on the target branch, and only in steps 5 and 6. One merge at a time: never run
 two merges into any branch at once. Never push, never `git stash`, never check out another
