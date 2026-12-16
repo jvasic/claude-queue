@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2 - 2026-12-16
+
+- 50 more coordinator nicknames, codename style (Meridian, Kairos, Parallax, Helix, Aegis and more).
+- The plugin sets an icon for its listing in Anthropic's plugin directory.
+
 ## 0.2.1 - 2026-12-12
 
 - Usage-limit pause: when the 5-hour or weekly usage limit reaches `usage_pause_percent`
