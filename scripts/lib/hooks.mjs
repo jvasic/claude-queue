@@ -6,8 +6,10 @@
 //   pre-tool-use (PreToolUse, safety_hooks): for a queue worker only (a subagent whose id is a
 //     task's "> agent:" in queue.md, without a "> free:" line), refuse git push, git stash,
 //     staging everything, git changes outside its worktree, and file writes outside its
-//     worktree, the temp folders, .claude/queue/research/ and safety_allow. The user's own
-//     sessions and every other subagent are never touched.
+//     worktree, the temp folders, .claude/queue/research/ and safety_allow. A review swarm
+//     reviewer ("> review:") may write in its review worktree, a contract writer ("> contract:"
+//     with no branch) in .claude/queue/contracts/. The user's own sessions and every other
+//     subagent are never touched.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -211,9 +213,11 @@ export function refusal(root, input) {
   const prefix = cfg.branch_prefix
   let wt = null
   try {
-    if (branch.startsWith(prefix)) wt = worktreePath(root, branch.slice(prefix.length))
+    if (task.notes.review) wt = worktreePath(root, task.notes.slug?.[0] ?? '', 'review')
+    else if (branch.startsWith(prefix)) wt = worktreePath(root, branch.slice(prefix.length))
   } catch {}
   const allowed = allowedDirs(root, cfg, wt)
+  if (task.notes.contract && !branch) allowed.push(path.join(queueDir(root), 'contracts'))
   const cwd = input.cwd || root
   const ti = input.tool_input ?? {}
   const tool = input.tool_name

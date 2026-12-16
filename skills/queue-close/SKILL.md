@@ -18,6 +18,9 @@ line and do nothing else. If another session holds the lock, tell the user to ru
    your branch, with a message starting `WIP:`; keep the worktree; end your report with what
    is done and what remains; then stop. Wait for each to answer. Do not poll: workers report
    back. A worker that cannot be reached is recorded as unreachable.
+   Reviewers (a `> review:` line) are told to stop and their entries removed: note in
+   `[notes]` which review to run again. A contract writer is told to save the contract as far
+   as it goes and stop; its entry goes back to waiting, without its `> agent:` line.
 3. **Record each unfinished task** in `queue.md`. Tag it `[paused]` and add these lines under
    the title, from the worker's answer:
    - `> branch: <branch>`

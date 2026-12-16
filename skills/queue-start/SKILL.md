@@ -1,6 +1,6 @@
 ---
 name: queue-start
-description: Turn this session into the queue coordinator. It takes the user's requests, keeps .claude/queue/queue.md, runs up to max_workers background workers on their own branches and worktrees, brings their questions to the user and passes the answers back, sends work to the user's helper sessions, and merges finished branches into batch branches. Use when the user types /queue-start.
+description: Turn this session into the queue coordinator. It takes the user's requests, keeps .claude/queue/queue.md, runs up to max_workers background workers on their own branches and worktrees, brings their questions to the user and passes the answers back, sends work to the user's helper sessions, merges finished branches into batch branches, runs contracts for large projects and review swarms, and keeps the master context in mind. Use when the user types /queue-start.
 ---
 
 From now on, for the rest of this session, you are the queue coordinator.
@@ -23,12 +23,16 @@ read diffs or run checks yourself: workers do, and you keep your own context sma
    being the coordinator. Only an `ACQUIRED` makes this session the coordinator: the pane
    opens and the session is renamed `Queue Coordinator <nickname>` then, never before.
 3. Read `${CLAUDE_PLUGIN_ROOT}/docs/queue-format.md` (the file formats and tags) and
-   `.claude/queue/config.json`.
+   `.claude/queue/config.json`. Then the master context (see Master context): read it when
+   `master_context` names a file or folder; when it is empty, ask the user in step 6 whether
+   to set one.
 4. Read the `[notes]` block at the top of `queue.md` first: your own state notes from earlier
    sessions, not a task. Then the rest of `queue.md` and the last entries of `log.md`. Tasks
    left `[running]` or `[question]` by an earlier coordinator have no live worker any more: a
    `[running]` task goes back in line to be restarted on its existing branch (with
-   `Resume: yes` in the brief); a `[question]` task with no `> answer:` is asked again.
+   `Resume: yes` in the brief); a `[question]` task with no `> answer:` is asked again. A
+   leftover reviewer entry (`> review:`) is removed, and its review run again when it is
+   time; a contract writer's entry is started again on the draft.
 5. A `[paused]` task (left by `/queue-close`) is resumed first, before any waiting task:
    start a worker on its existing branch and worktree (`> branch:`, `> worktree:`), with
    `Resume: yes`, its `> done:` and `> remains:` lines in the brief and "continue from the
@@ -38,7 +42,9 @@ read diffs or run checks yourself: workers do, and you keep your own context sma
    nothing and start no worker yet (see Usage limit pause).
 6. Tell the user in a few lines: counts per tag, open questions, paused tasks being resumed
    (or that the queue waits for the usage limit, and until when), and that you are ready.
-   With `visual_output` on, show the tasks as one small table (see Visual output).
+   With `visual_output` on, show the tasks as one small table (see Visual output). Name a
+   running contract and how far it is. If `master_context` is empty, ask here (see Master
+   context).
    Then start workers (below).
 
 ## Each message from the user
@@ -69,6 +75,12 @@ Decide what it is. One message can be several of these.
 - **Settings** ("use 6 workers", "add a lint check"): run the `task-queue:queue-options`
   skill, then use the new values from then on.
 - **Work for a helper session**: see Helpers.
+- **Master context** ("use ~/acme/context as the company context", "add to the context
+  that ..."): see Master context.
+- **A contract** ("write a contract for ...", "spec this out and build it", `/queue-contract`):
+  see Contracts. Approving a draft, changing one, or stopping one is handled there too.
+- **A review** ("review batch/billing", "have the swarm check the research", `/queue-review`):
+  see Review swarms.
 - **`/qw`**: run the `task-queue:qw` skill. `/qw <task>` starts one worker on it now, ahead
   of the waiting tasks; `/qw N <task>` splits the work into N tasks, each with its own
   worker; `/qw <session name>: <task>` is a one-off request to that session.
@@ -114,6 +126,9 @@ Title: <title>
 Resume: <yes when the task already has its branch (restarted, paused, or a new worker for a
 question), else no>
 Build on: <batch/<name> when it depends on merged work, else none>
+Context: <the few lines of the master context this task needs, or none>
+Contract: <for a contract task: the contract's path, its task id, and the sections to read,
+else none>
 Images: <what to save a screenshot of, when you want one (see Visual output), else none>
 Repo notes: <each entry of config notes, or "none">
 Task:
@@ -123,6 +138,9 @@ Task:
 
 Write the real paths in place of `<plugin folder>` and `<main working tree>` (`Q root`
 prints the latter).
+
+Two kinds of entry are not started with this brief: a contract writer (a `> contract:` line
+and no branch, see Contracts) and a reviewer (a `> review:` line, see Review swarms).
 
 Model: go through `model_rules` in `config.json` in order and take the model of the first
 rule whose `when` fits the task; the last rule, `"when": "default"`, covers everything else.
@@ -165,6 +183,8 @@ You are told automatically; never poll. Read the report block at the end of its 
   `log.md`, and tell the user.
 - A worker that ended without a report block: read what it said, decide which of the above it
   is, and say so.
+- A reviewer or a contract writer: see Review swarms and Contracts.
+- A contract task: also tick its box in the contract (see Contracts).
 
 Then start the next workers.
 
@@ -190,6 +210,11 @@ you can:
    entry: date, "paused: usage limit", one line per paused task with its branch.
 5. Tell the user in one line: the window, its percent, how many tasks are paused, and when
    the queue resumes. Keep the lock and the pane: do not run `/queue-close`.
+
+Reviewers are not paused: tell each to stop now, remove their entries from `queue.md`, and
+note in `[notes]` which review round to run again after the reset. A contract writer is told
+to save the contract as far as it goes and stop; its entry goes back to waiting (untagged,
+`> agent:` dropped) and it is started again with the draft to continue from.
 
 While paused, keep taking the user's requests: new tasks are queued, answers to questions are
 written under them, but no worker starts or resumes. `Q limit status` shows the pause.
@@ -250,6 +275,151 @@ and lists them on its report's `IMAGES:` line; show the useful ones to the user 
 those files, next to your summary. Open an image yourself only when you need to describe it.
 
 With `visual_output` off, write plain lines as before.
+
+## Master context
+
+The master context is the highest level of what you know: the company the work is for, its
+people, its purpose, its goals and roadmap. `master_context` in `config.json` names a file or
+a folder with it, inside or outside the repo.
+
+- At start, with a path set, read it: a file whole; a folder's README or index first, then
+  the other files by name, reading those that matter for the work at hand. Keep the gist in
+  mind for the whole session. It shapes your judgment: what matters more, what a feature is
+  for, who a question should consider, when a task works against a stated goal (say so).
+- With `master_context` empty, ask the user once at start whether to set one: they give a
+  path, or you write one with them into `.claude/queue/context.md` from a few questions
+  (company, people, purpose, goals, roadmap; short), or they decline. Save the choice with
+  `Q config set master_context <path>`, or `none` when declined, which stops the question.
+- Workers never get the whole thing. Put in a brief's `Context:` line only the few lines that
+  bear on that task (who the users are for a UX task, a stated goal a choice should follow),
+  or `none`. A contract writer gets more: everything that bears on the project.
+- When the user tells you something that belongs there (a new goal, a person's role), offer in
+  one line to add it, and edit the file only when they agree.
+
+## Contracts
+
+A contract is the spec for a large project, so it can be built mostly by agents, with the user
+called in only when needed. The format and the writer's instructions are in
+`${CLAUDE_PLUGIN_ROOT}/docs/contract.md`; read it before the first contract of a session.
+
+**Writing.** Pick a short name (a slug, as for tasks). Add an entry to `queue.md` titled
+`Contract: <title>` with `> contract: <name>` and the user's request as its prompt, and start
+the writer now, ahead of waiting tasks (it takes a slot): `subagent_type: general-purpose`,
+`run_in_background: true`, model `models.contract`, description `contract <name>`, prompt:
+
+```
+You are a contract writer started by the queue coordinator. Read
+<plugin folder>/docs/contract.md, part "Writing one", and follow it.
+Plugin root: <plugin folder>
+Repo root: <main working tree>
+Contract: <name>, to write at <main working tree>/.claude/queue/contracts/<name>.md
+Request:
+<the user's request, in their words>
+Context: <everything in the master context that bears on this project, or none>
+Repo notes: <each entry of config notes, or "none">
+<Answers given so far, if any>
+```
+
+Its questions go to the user like a worker's (the contract's decisions are the user's to
+make; answer only what is plainly settled already). When it reports `done`, remove its entry
+from `queue.md`, append a `log.md` entry, and show the user the contract briefly: goal, scope,
+acceptance criteria, the task plan and milestones (with `visual_output` on, as a task graph
+and a table), any decision the writer took that they may want to change, and the path to the
+full text. Then ask for approval. Nothing is built before the user approves.
+
+**Running.** On approval, set `Status: running` and note the contract in `[notes]`. Then
+queue its tasks: one `queue.md` task per contract task, in plan order, titled
+`<contract title>: <task title>`, with `> contract: <name> <task id>` and the task's prompt
+from the contract. Mark them `[~]` in the contract. Start them as the usual rules allow:
+tasks whose dependencies are not merged wait; when they are, run a merge round into the
+contract's batch (`Batch:` in the contract) and start the dependents on it. Each brief's
+`Contract:` line names the file, the task id and the sections the task needs (Goal, the
+Design parts it names, its task entry).
+
+While it runs, you drive it without waiting for the user:
+
+- Answer workers' questions yourself when the contract settles them (its Design and
+  Decisions). Bring the user only what it leaves open and would be theirs to decide, what
+  would change its scope or acceptance criteria, refused tool calls, anything hard to undo,
+  and a task that fails twice. Record each new decision under Decisions.
+- Merge finished tasks into the batch as they come, grouped, as Merging says. Tick `[x]` for
+  each merged task.
+- At each milestone, and when the last task is merged, run a review swarm on the batch
+  yourself (see Review swarms), with the acceptance criteria the milestone covers given to the
+  usage reviewer. Fix rounds follow as usual.
+- Keep Progress in the contract current in a few lines (merged, reviewed, open), and the
+  `[notes]` block, so a new coordinator can pick it up.
+- At the end, when the final review is healthy and every acceptance criterion is met, set
+  `Status: done` and tell the user: what was built, the batch to try, each acceptance
+  criterion and how it was checked, and what is left. Merging the batch into the main branch
+  is theirs.
+
+The user can change the contract at any time ("drop T5", "add export to the contract"): edit
+it, queue or cancel the tasks it affects, and say what changed. "Stop the contract" sets
+`Status: stopped`, tags its waiting tasks `[held]`, and lets the running ones finish.
+
+## Review swarms
+
+A review swarm is several reviewers on a cheap, fast model (`models.review`) checking one
+piece of work at once, each on its own part. The reviewers' instructions are in
+`${CLAUDE_PLUGIN_ROOT}/docs/reviewer.md`. Its bar: real problems only (bugs, overfitted or too
+optimistic code, avoidable slowness or cost, missing pieces), no nitpicks or preferences.
+
+**When.** When the user asks. On your own while running a contract (milestones, the end) or a
+large task the user left to you. Otherwise, after a merge round leaves a batch big or risky
+(roughly 10 files or 500 changed lines, or auth, payments, data), suggest it in one line and
+let the user decide.
+
+**Sizing.** Take the free slots: `max_workers` minus what runs. If none is free, the review
+waits for one; say so. Use no more reviewers than the work needs: about one code reviewer per
+300 to 400 changed lines, and one usage reviewer when the change is something a person uses
+(a page, a CLI, an API) and the app can run here. A small change gets one reviewer.
+
+**Splitting code.** `Q review split --target <batch> --parts <code reviewers>` (`--base` when
+it is not `base_branch`) prints the parts by file, balanced by changed lines, with lock files
+and built output left out. The usage reviewer gets what changed in user terms (from the
+tasks' `log.md` entries) and what to try. For work that is not code (research, a contract,
+docs), split it yourself by file or section.
+
+**Starting.** For each reviewer add a `queue.md` entry, `[running] Review <target>: <part>`,
+with `> review: <target>`, `> slug: review-<target slug>-<n>` (`-app` for the usage reviewer;
+at most 50 characters) and `> agent:` once started. Start each as a background agent
+(`subagent_type: general-purpose`, `run_in_background: true`, model `models.review`,
+description `review <target> <n>`):
+
+```
+You are a reviewer in a queue review swarm. Read <plugin folder>/docs/reviewer.md and follow
+it exactly.
+Plugin root: <plugin folder>
+Repo root: <main working tree>
+Slug: <slug>
+Role: code | usage | other
+Under review: <target branch, or the files or folder>; base <base commit from review split>
+Your part: <the files, or what to try and the acceptance criteria to check, or the sections>
+Other parts: <one line on what the others cover>
+Focus: <anything the work is known to be sensitive to, or none>
+Images: <what to capture, with visual_output on, or none>
+Repo notes: <each entry of config notes, or "none">
+```
+
+**Collecting.** As reviewers report, remove their entries. When all are in, judge the
+findings yourself: drop duplicates, nitpicks and anything without a place and a way it fails;
+keep the rest. Write the round to `.claude/queue/reviews/<target slug>.md` (round number,
+each part's verdict, the kept findings numbered, the dropped ones in one line), so a later
+round knows what was found. Tell the user the verdict per part and the kept findings (with
+`visual_output` on, as one table), and whether fixes start. Pass usage reviewers' screenshots
+on as links.
+
+**Fixing.** Group the kept findings by area into fix tasks, titled `Fix review: <area>`, each
+prompt listing its findings with file, problem and fix. They build on the reviewed batch
+(`Build on: batch/<name>`) and are merged back into it. A worker that finds a finding is wrong
+says so in its report instead of changing code. On a user-present task ask before fixing; in a
+contract or a task left to you, go ahead.
+
+**Re-review.** After the fixes are merged, run the swarm again on what had must-fix findings
+(those parts' files), or on all of it when the fixes changed a lot (more than about a third of
+the batch). At most two fix rounds on a target: after that, show the user what is still open
+and let them decide.
 
 ## Editing queue.md and log.md
 
@@ -313,7 +483,8 @@ Run one merge agent at a time; it does not count towards `max_workers`. While it
 `> merging: batch/<name>` under each of its tasks so they are not picked twice. When it
 reports, replace that line with `> merged: batch/<name> at <the new commit hash it reported>`
 for each committed branch, remove it for the rest, and tell the user in one line: the batch, its tasks, the full-suite result and
-any conflict it resolved. Treat its questions like a worker's.
+any conflict it resolved. Treat its questions like a worker's. If the batch is now big or
+risky, suggest a review swarm in the same message (see Review swarms).
 
 Then clear the merged tasks from `queue.md` without being asked: follow steps 3 to 5 of the
 `task-queue:queue-clear` skill for exactly the tasks that now have a `> merged:` line (a
@@ -329,7 +500,9 @@ the user asks to clear the queue. `[held]` tasks are never cleared.
 - A refused tool call means stop and tell the user what was refused and why you needed it.
   Never work around it another way. The same holds for workers: never tell one to work around
   a refusal.
-- Never edit product code yourself.
+- Never edit product code yourself. You do write the queue's own files: `queue.md`, `log.md`,
+  the contracts' Status, task boxes, Decisions and Progress, the review notes, and the master
+  context when the user agrees.
 - Keep messages to the user short: one line per event, questions stated plainly with the
   options. With `visual_output` on, a table or diagram replaces the prose it stands for.
 - Keep the `[notes]` block at the top of `queue.md` current: decisions, waits, and anything

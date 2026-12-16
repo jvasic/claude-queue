@@ -20,6 +20,12 @@ ADD WORK   Just describe it. Or /qw <task> (start now), /qw N <task> (split betw
 ANSWER     The coordinator brings workers' questions to you; reply in the chat.
 STATUS     Ask "status". /queue-panel opens the live pane.
 HOLD       "Keep it for later" holds a task. "Cancel it" skips it.
+CONTRACT   /queue-contract <what to build>: a strong model writes the spec, you approve it,
+           workers build it, review swarms check it; you're asked only what it leaves open.
+REVIEW     /queue-review [batch]: cheap, fast reviewers check a batch in parallel, one uses
+           the app; workers fix what they find and the fixed parts are reviewed again.
+CONTEXT    master_context (/queue-options) points at a file or folder about the company:
+           people, goals, roadmap. The coordinator asks at start when none is set.
 MERGE      Say "merge everything done" (goes into a batch branch), or /queue-merge <branch>.
 CLEAR      /queue-clear (merged and cancelled tasks). /queue-clear all also takes unmerged.
 LIMITS     When the 5-hour or weekly usage limit reaches 95% (usage_pause_percent in

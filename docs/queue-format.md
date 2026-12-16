@@ -13,6 +13,9 @@ carry a copy, merges never see it, and no tracked file changes.
 | `merged.md` | Branches already applied by `/queue-merge`. |
 | `images/` | Images referenced by tasks (optional). |
 | `research/` | Notes, reports and screenshots workers write to outlive their worktree, one folder per slug. |
+| `contracts/<name>.md` | Contracts: the specs of large projects, written by a contract writer, run by the coordinator. Format in [contract.md](contract.md). |
+| `reviews/<target>.md` | The review swarm rounds on a branch or piece of work: verdicts, kept findings, what was fixed. |
+| `context.md` | A master context written with the coordinator, when the user had none elsewhere (`master_context` names it). |
 | `tasks/<slug>.json` | The commit each task started from. Checks measure changes from it. |
 | `runs/` | Logs of background full-suite runs. |
 | `git-hooks/` | The commit guard the task worktrees use. |
@@ -53,6 +56,8 @@ records the result. Edit the file by hand only when no coordinator runs.
   | `> merged: batch/<name> at <commit>` | Applied to that branch as that commit. A task that depends on it builds on the batch. |
   | `> free: <what the user allowed>` | The safety hook does not hold this task's worker (a release that pushes, a cleanup in the main tree). |
   | `> worktree:`, `> done:`, `> remains:` | On a `[paused]` task: where its worktree is, what is finished, what is left. |
+  | `> contract: <name> [<task id>]` | A contract's task (`T3`), or, with no task id and no branch, the writer of that contract. |
+  | `> review: <target>` / `> slug: <slug>` | A review swarm reviewer of that branch or work, and its slug (its review worktree is `.claude/worktrees/review-<slug>`). Removed when it reports. |
 
 - `Also: <text>` lines in a prompt are work added later to a running task.
 - Images: paste them into the coordinator chat, or drop them in `.claude/queue/images/` and

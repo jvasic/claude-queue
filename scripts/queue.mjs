@@ -7,7 +7,9 @@
 //   queue.mjs lock status|acquire|refresh|release
 //   queue.mjs limit status|clear                    the usage-limit pause
 //   queue.mjs worktree create --slug <s> [--base <ref>] [--resume]
-//   queue.mjs worktree remove|path|link --slug <s> [--kind task|merge]
+//   queue.mjs worktree create --kind review --slug <s> --base <ref>
+//   queue.mjs worktree remove|path|link --slug <s> [--kind task|merge|review]
+//   queue.mjs review split --target <ref> [--base <ref>] [--parts <n>]   divide a diff for a swarm
 //   queue.mjs check --worktree <path> [--tests <a,b>] [--base <ref>]
 //   queue.mjs check --worktree <path> --full [--wait-minutes <n>]   full suite, in the background
 //   queue.mjs check --wait <run id> [--wait-minutes <n>]            wait for it again
@@ -20,7 +22,8 @@ import { init } from './lib/init.mjs'
 import { limit } from './lib/limit.mjs'
 import { lock } from './lib/lock.mjs'
 import { QueueError, mainRoot } from './lib/repo.mjs'
-import { create, link, remove, worktreePath } from './lib/worktree.mjs'
+import { split } from './lib/review.mjs'
+import { create, createReview, link, remove, worktreePath } from './lib/worktree.mjs'
 
 const USAGE = `usage: queue.mjs <command>
   root
@@ -28,8 +31,10 @@ const USAGE = `usage: queue.mjs <command>
   lock status|acquire|refresh|release
   limit status|clear
   worktree create --slug <slug> [--base <ref>] [--resume]
-  worktree remove --slug <slug> [--kind task|merge] [--discard]
-  worktree path|link --slug <slug> [--kind task|merge]
+  worktree create --kind review --slug <slug> --base <ref>
+  worktree remove --slug <slug> [--kind task|merge|review] [--discard]
+  worktree path|link --slug <slug> [--kind task|merge|review]
+  review split --target <ref> [--base <ref>] [--parts <n>]
   check --worktree <path> [--tests <a,b>] [--base <ref>]
   check --worktree <path> --full [--wait-minutes <n>]
   check --wait <run id> [--wait-minutes <n>]
@@ -104,11 +109,19 @@ async function main(argv) {
       }
       let r
       if (action === 'create') {
-        if (kind !== 'task') throw new QueueError('create is for task worktrees; the queue-merge skill makes merge worktrees with git worktree add, then runs worktree link')
-        r = create(root, opts.slug, { base: opts.base, resume: opts.resume === true })
+        if (kind === 'review') r = createReview(root, opts.slug, opts.base)
+        else if (kind !== 'task') throw new QueueError('create is for task and review worktrees; the queue-merge skill makes merge worktrees with git worktree add, then runs worktree link')
+        else r = create(root, opts.slug, { base: opts.base, resume: opts.resume === true })
       } else if (action === 'remove') r = remove(root, opts.slug, kind, { testFallback: opts.testFallback === true, discard: opts.discard === true })
       else if (action === 'link') r = link(root, opts.slug, kind)
       else throw new QueueError(`unknown worktree action: ${action} (create, remove, path, link)`)
+      say(r.lines)
+      return r.code
+    }
+    case 'review': {
+      if (words[0] !== 'split') throw new QueueError('review split --target <ref> [--base <ref>] [--parts <n>]')
+      const parts = opts.parts === undefined ? 1 : Number(opts.parts)
+      const r = split(mainRoot(), { target: opts.target, base: opts.base, parts })
       say(r.lines)
       return r.code
     }

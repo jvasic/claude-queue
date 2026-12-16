@@ -73,6 +73,8 @@ The short names work as long as no other command uses them.
 | `/queue-init` | Sets the repository up: `.claude/queue/` with `config.json`, `queue.md`, `log.md`; two lines in `.git/info/exclude`; checks fitted to the repo. Then starts the coordinator. Changes no tracked file. Moves a 0.1 `claude-queue/` folder. In a repository that is already set up it changes nothing. |
 | `/queue-start` | Makes the session the coordinator. `/queue-coordinator` is the same. |
 | `/qw <task>` | Starts a worker on the task now, ahead of the waiting ones. `/qw N <task>` splits the work between N workers. `/qw <session>: <task>` sends it to another open session and relays the answer. |
+| `/queue-contract <what to build>` | Has a strong-model worker write a contract, the spec for a large project. Once you approve it, the coordinator builds it with workers, merges, and runs review swarms at milestones, asking you only what the contract leaves open. |
+| `/queue-review [target] [focus]` | Runs a review swarm on a batch branch (or other queue work): cheap, fast reviewers in parallel, one of them using the app. The coordinator has workers fix what they find, then reviews the fixed parts again. |
 | `/queue-merge <target> [branches]` | Applies finished branches onto the target, one commit each, runs the full suite once, deletes the applied branches. The coordinator normally does this for you through a merge agent. |
 | `/queue-clear [all]` | Removes merged and cancelled tasks from the queue, keeping their history in `log.md`. |
 | `/queue-close` | Closes the coordinator safely: workers commit their work as `WIP:` commits, tasks are marked `[paused]`, the next `/queue-start` resumes them. |
@@ -81,7 +83,8 @@ The short names work as long as no other command uses them.
 | `/queue-help` | Prints a short help. |
 
 Talking to the coordinator works too: "status", "keep the export task for later", "cancel
-it", "merge everything done", "use 6 workers", "use the ops session for server work".
+it", "merge everything done", "use 6 workers", "use the ops session for server work",
+"review batch/billing", "write a contract for the new onboarding".
 
 ## How it works
 
@@ -119,6 +122,25 @@ you ──> coordinator session ──> .claude/queue/queue.md
   workers save a `WIP:` commit, and their tasks are marked `[paused]`; the coordinator keeps
   the lock. A minute after that window resets, the coordinator resumes them. The pause is
   kept in `.claude/queue/.limit-pause`, so a new `/queue-start` waits too.
+- **Master context.** `master_context` points at a file or folder about the company the work
+  is for: its people, purpose, goals and roadmap. The coordinator keeps it in mind and passes
+  each worker only the lines its task needs. With none set, it asks at start whether you want
+  one, and can write one with you into `.claude/queue/context.md`.
+- **Contracts.** For a large project, a contract writer on a strong model (`models.contract`)
+  writes a spec into `.claude/queue/contracts/<name>.md`: goal, scope, acceptance criteria,
+  design, decisions, a task plan built for parallel work, and review milestones. Once you
+  approve it, the coordinator queues the tasks, merges them into the contract's batch, answers
+  what the contract settles, and runs review swarms at each milestone and at the end. You
+  hear from it for open decisions, scope changes, refusals and the result. The format is in
+  [docs/contract.md](docs/contract.md).
+- **Review swarms.** Reviewers on a cheap, fast model (`models.review`, haiku by default) take
+  the free worker slots and check a batch in parallel: `queue.mjs review split` divides the
+  changes into parts of similar size, and one reviewer runs the app and uses it the way its
+  users would. They report real problems only (bugs, code fitted to one case, code that
+  assumes clean input, avoidable slowness or cost), not preferences. The coordinator keeps
+  what holds up, has workers fix it, and reviews the fixed parts again, two rounds at most.
+  It runs swarms on its own inside a contract; on everyday work it suggests one and you
+  decide. The bar is in [docs/reviewer.md](docs/reviewer.md).
 - **Helpers.** Your other open sessions can take work the workers should not have access for,
   such as server work. Tell the coordinator which session is for what.
 - **Other sessions** in the repository get a four-line note at start (from the plugin's
@@ -142,6 +164,9 @@ instructions in [docs/worker.md](docs/worker.md).
 | `max_workers` | `4` | Workers running at once (1 to 20). |
 | `model_rules` | sonnet for small, clearly scoped work; opus otherwise | `[{ "when": "<kind of task>", "model": "<model>" }, ..., { "when": "default", "model": "<model>" }]`. The coordinator takes the first rule that fits. |
 | `models.merge` | `"opus"` | Model for the merge agent. |
+| `models.contract` | `"opus"` | Model that writes contracts. |
+| `models.review` | `"haiku"` | Model for review swarm reviewers. |
+| `master_context` | `""` | File or folder with the company context. `""`: the coordinator asks at start; `"none"`: not used. |
 | `branch_prefix` | `"queue/"` | Prefix of every task branch. |
 | `base_branch` | the branch checked out at init | Branch new task branches start from. |
 | `checks.changed` | `[]` | Checks a worker runs on its changed files (below). |
@@ -257,6 +282,7 @@ node <plugin folder>/scripts/queue.mjs lock release           # clear a stuck lo
 node <plugin folder>/scripts/queue.mjs check --worktree .claude/worktrees/queue-<slug>
 node <plugin folder>/scripts/queue.mjs check --worktree . --full
 node <plugin folder>/scripts/queue.mjs config show
+node <plugin folder>/scripts/queue.mjs review split --target batch/<name> --parts 3
 ```
 
 `claude plugin list` shows where the plugin is installed.

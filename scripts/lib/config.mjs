@@ -20,7 +20,8 @@ export const DEFAULTS = {
   usage_pause_percent: 95,
   visual_output: true,
   model_rules: DEFAULT_MODEL_RULES,
-  models: { merge: 'opus' },
+  models: { merge: 'opus', contract: 'opus', review: 'haiku' },
+  master_context: '',
   worktree_links: [],
   venv: '.venv',
   check_env: {},
@@ -35,9 +36,12 @@ export const DEFAULTS = {
 
 // The settings /queue-options lists, in order, each with its one-line explanation.
 export const SETTINGS = [
-  ['max_workers', 'Workers running at once (1 to 20).'],
+  ['max_workers', 'Workers running at once (1 to 20). Review swarms use the free slots.'],
+  ['master_context', 'File or folder with the company, people, goals and roadmap the coordinator keeps in mind; workers get only the parts they need. Empty: asked at start; "none": not used.'],
   ['model_rules', 'Which model a worker gets: the first rule whose "when" fits the task; the last rule is "default".'],
   ['models.merge', 'Model for the merge agent.'],
+  ['models.contract', 'Model that writes contracts, the specs for large projects.'],
+  ['models.review', 'Model for review swarm reviewers: cheap and fast.'],
   ['branch_prefix', 'Prefix of every task branch, e.g. queue/ gives queue/<slug>.'],
   ['base_branch', 'Branch new task branches start from.'],
   ['checks.changed', "Checks run on a worker's changed files, each with file patterns and a command."],
@@ -130,6 +134,8 @@ export function validate(key, value) {
     case 'base_branch':
       return typeof value === 'string' && value.trim() !== '' && !/\s/.test(value) ? '' : 'a branch name'
     case 'models.merge':
+    case 'models.contract':
+    case 'models.review':
       return typeof value === 'string' && value.trim() !== '' ? '' : 'a model name such as opus or sonnet'
     case 'models.worker':
     case 'models.small_task':
@@ -141,6 +147,8 @@ export function validate(key, value) {
         value[value.length - 1].when === 'default'
         ? ''
         : 'a list of { "when": <kind of task>, "model": <model> }, the last with "when": "default"'
+    case 'master_context':
+      return typeof value === 'string' ? '' : 'a path to a file or folder, "none", or "" to be asked at start'
     case 'venv':
       return typeof value === 'string' ? '' : 'a folder name, or "" for none'
     case 'check_env':
@@ -189,6 +197,9 @@ export function parseValue(text) {
 export function setSetting(root, key, value) {
   const problem = validate(key, value)
   if (problem) throw new QueueError(`${key}: expected ${problem}`)
+  if (key === 'master_context' && value !== '' && value !== 'none' && !fs.existsSync(path.resolve(root, value))) {
+    throw new QueueError(`master_context: no file or folder at ${path.resolve(root, value)}`)
+  }
   const raw = readRaw(root)
   setPath(raw, key, value)
   fs.writeFileSync(configPath(root), JSON.stringify(raw, null, 2) + '\n')
@@ -210,6 +221,8 @@ export function describe(root) {
     } else if (key === 'check_env') {
       const entries = Object.entries(v)
       shown = entries.length === 0 ? '(none)' : entries.map(([k, x]) => `${k}=${x}`).join(', ')
+    } else if (key === 'master_context') {
+      shown = v === '' ? '(not set: the coordinator asks at start)' : v === 'none' ? 'none (not used)' : v
     } else if (key === 'usage_pause_percent') {
       shown = v === 0 ? '0 (off)' : `${v}%`
     } else if (Array.isArray(v)) {

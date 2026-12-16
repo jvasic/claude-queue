@@ -1,6 +1,8 @@
 // Task and merge worktrees under .claude/worktrees/.
 //   task:  .claude/worktrees/queue-<slug>, on branch <branch_prefix><slug>
 //   merge: .claude/worktrees/merge-<slug>, made by the queue-merge skill with git worktree add
+//   review: .claude/worktrees/review-<slug>, detached at the reviewed branch, for a review
+//     swarm's usage reviewer to run the app; nothing is committed there
 //
 // create refuses a branch that already exists unless --resume says the task owns it (its
 // "> branch:" line in queue.md names it), records the commit the task starts from in
@@ -26,8 +28,9 @@ export function checkSlug(slug) {
 
 export function worktreePath(root, slug, kind = 'task') {
   checkSlug(slug)
-  if (kind !== 'task' && kind !== 'merge') throw new QueueError(`bad kind: ${kind} (task or merge)`)
-  return path.join(root, WORKTREE_DIR, `${kind === 'merge' ? 'merge-' : 'queue-'}${slug}`)
+  const prefix = { task: 'queue-', merge: 'merge-', review: 'review-' }[kind]
+  if (!prefix) throw new QueueError(`bad kind: ${kind} (task, merge or review)`)
+  return path.join(root, WORKTREE_DIR, `${prefix}${slug}`)
 }
 
 function isLink(p) {
@@ -244,6 +247,22 @@ export function create(root, slug, { base, resume = false } = {}) {
   return { lines, code: 0 }
 }
 
+// A detached worktree at <ref> with the worktree_links, for running the app under review.
+export function createReview(root, slug, ref) {
+  const cfg = loadConfig(root)
+  if (!ref) return { lines: ['FAILED a review worktree needs --base <branch or commit to review>'], code: 1 }
+  const wt = worktreePath(root, slug, 'review')
+  const lines = []
+  if (exists(wt)) lines.push(`EXISTS ${wt}`)
+  else {
+    const r = git(['worktree', 'add', '--detach', wt, ref], root)
+    if (r.code !== 0) return { lines: [`FAILED git worktree add: ${r.err || r.out}`], code: 1 }
+  }
+  lines.push(...linkInto(root, wt, cfg.worktree_links).lines)
+  lines.push(`CREATED ${wt} at ${git(['rev-parse', '--short', 'HEAD'], wt).out} (${ref}, detached)`)
+  return { lines, code: 0 }
+}
+
 export function link(root, slug, kind) {
   const cfg = loadConfig(root)
   const wt = worktreePath(root, slug, kind)
@@ -378,7 +397,7 @@ export function remove(root, slug, kind = 'task', { testFallback = false, discar
     }
   }
   git(['worktree', 'prune'], root)
-  const kept = kind === 'merge' ? 'target branch kept' : `branch ${cfg.branch_prefix}${slug} kept`
+  const kept = { merge: 'target branch kept', review: 'no branch' }[kind] ?? `branch ${cfg.branch_prefix}${slug} kept`
   lines.push(`REMOVED ${wt} (${kept})`)
   return { lines, code: 0 }
 }

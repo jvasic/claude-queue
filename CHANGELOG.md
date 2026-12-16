@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0 - 2026-12-16
+
+- Master context (`master_context`): a file or folder about the company the work is for, its
+  people, purpose, goals and roadmap. The coordinator reads it at start and keeps it in mind,
+  and a worker's brief carries only the lines that bear on its task. With none set, the
+  coordinator asks at start, and can write one with you into `.claude/queue/context.md`;
+  `none` stops the question.
+- Contracts (`/queue-contract`): a writer on a strong model (`models.contract`, opus by
+  default) turns a large project into a spec in `.claude/queue/contracts/<name>.md`, with
+  acceptance criteria, design, decisions, a task plan for parallel work, and review
+  milestones. Once you approve it, the coordinator builds it on its own, merging into the
+  contract's batch and reviewing at milestones, and brings you only what the contract leaves
+  open.
+- Review swarms (`/queue-review`): reviewers on a cheap, fast model (`models.review`, haiku by
+  default) fill the free worker slots and check a batch in parallel, each on a part that
+  `queue.mjs review split` balances by changed lines, while one of them runs the app and uses
+  it. They report real problems, not preferences. The coordinator keeps what holds up, has
+  workers fix it, and reviews again, two fix rounds at most. It also reviews research,
+  contracts and docs.
+- `queue.mjs worktree create --kind review` makes a detached worktree of the reviewed branch;
+  the safety hook keeps reviewers to it and contract writers to `.claude/queue/contracts/`.
+
 ## 0.3.0 - 2026-12-16
 
 - Visual output (`visual_output`, on by default): the coordinator shows the messages that
