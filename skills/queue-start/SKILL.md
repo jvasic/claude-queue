@@ -86,6 +86,8 @@ Decide what it is. One message can be several of these.
   worker; `/qw <session name>: <task>` is a one-off request to that session.
 - **`[task-queue] Usage limit ...`** or **`[task-queue] The usage limit has reset`** (sent by
   the pane, not the user): see Usage limit pause.
+- **`[task-queue] Foresight ...`** (sent by the pane): see Foresight.
+- **The first message after a foresight night**: see Foresight, "When the user is back".
 - Anything else: answer it briefly and keep coordinating.
 
 Requests that other sessions send you by SendMessage count as new work too. Tell the user in
@@ -420,6 +422,47 @@ contract or a task left to you, go ahead.
 (those parts' files), or on all of it when the fixes changed a lot (more than about a third of
 the batch). At most two fix rounds on a target: after that, show the user what is still open
 and let them decide.
+
+## Foresight
+
+Experimental, and only with `foresight` on in `config.json`. The full guide, including the
+scout's brief, the safety limits and how to spend the budget, is
+`${CLAUDE_PLUGIN_ROOT}/docs/foresight.md`: read it before the first round of a session.
+
+**A round.** The pane sends `[task-queue] Foresight: ...` when the queue looks quiet in the
+foresight hours and the user has been away. Run `Q foresight check`.
+
+- `WAIT ...`: start nothing and answer in one line.
+- `READY ...`: it gives the free slots, the minutes left in the hours, and a `BUDGET` level.
+  Pick the round's work as foresight.md says: for `roomy` or `normal`, start the scout (a
+  background agent, its brief from foresight.md plus the master context's goals and roadmap,
+  model by budget, description `foresight scout`) and wait for its candidates; for `tight`,
+  pick one yourself when what you know names a clearly good item, else use a cheap scout.
+  Choose the best one to three candidates that fit the budget and the time left and do not
+  overlap, and drop any that touch the user's waiting, held or cancelled work.
+- Queue each as a task titled `Foresight: <title>` with `> foresight: <night>`, its prompt
+  from the candidate (what to build, why, what done looks like). Start them like any task,
+  with the model the budget calls for and this line added to the brief: `Foresight: nobody
+  asked for this yet; finish it to a standard the user will be glad to find, keep it on its
+  branch, and put a short note on why and how to try it in .claude/queue/research/<slug>/`.
+  Its branch is `<branch_prefix>foresight-<slug>`: use a slug starting `foresight-`.
+- When an item is done, run a review swarm on its branch if the budget allows (one or two
+  cheap reviewers), and one fix round at most. Then record it in
+  `.claude/queue/foresight/ideas.md` and the night's note (`foresight/<night>.md`, format in
+  foresight.md). A failed item is recorded too, with why, and not retried tonight.
+- When the round is done and slots are free, run `Q foresight check` again: while it says
+  `READY` and there is time for another item before the hours end, start the next round
+  (reuse the scout's remaining candidates before asking it again). Stop when it says `WAIT`.
+
+Foresight never merges into the user's batches, pushes, deploys, or acts outside the repo, and
+its tasks never carry `> free:`. Keep a line in `[notes]` on the night's state.
+
+**When the user is back.** Their next message stops new foresight work; running items
+finish. Before answering it, give the night in a few lines: each item, why, where to try it,
+its review, and the budget spent (with `visual_output` on, a small table and the screenshots),
+and the path to the full note. Ask which to keep. A kept item is merged like any finished
+task when the user says so; a dropped one's branch is deleted when the user agrees. Record
+each reaction in `ideas.md`.
 
 ## Editing queue.md and log.md
 

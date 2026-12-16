@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { validHours } from './foresight.mjs'
 import { QueueError, queueDir } from './repo.mjs'
 
 export const DEFAULT_MODEL_RULES = [
@@ -19,6 +20,9 @@ export const DEFAULTS = {
   lock_stale_hours: 4,
   usage_pause_percent: 95,
   visual_output: true,
+  foresight: false,
+  foresight_hours: '22:00-07:00',
+  foresight_idle_minutes: 60,
   model_rules: DEFAULT_MODEL_RULES,
   models: { merge: 'opus', contract: 'opus', review: 'haiku' },
   master_context: '',
@@ -53,6 +57,9 @@ export const SETTINGS = [
   ['lock_stale_hours', 'A coordinator lock not refreshed for this many hours is ignored.'],
   ['usage_pause_percent', 'When the 5-hour or weekly usage limit reaches this percent, workers save their work and the queue pauses until the limit resets; 0 turns it off.'],
   ['visual_output', 'true: the coordinator shows its key messages as tables and box-drawing diagrams, and links screenshots workers already took when they help.'],
+  ['foresight', 'Experimental. true: when the queue is quiet in the foresight hours (user away, no contract running, slots free, machine idle), the coordinator starts work nobody asked for yet, the next best thing it foresees, within a usage budget.'],
+  ['foresight_hours', 'When foresight may run, local time, e.g. 22:00-07:00; "" for any time the user is away.'],
+  ['foresight_idle_minutes', 'Minutes since your last message to the coordinator before foresight may start.'],
   ['one_at_a_time', 'Kinds of task that never run two at once, e.g. "tasks that add a database migration".'],
   ['notes', 'Repo rules passed to every worker and merge agent, one string each.'],
   ['helpers', 'Other open sessions and what to send them: [{ "name": ..., "for": ... }].'],
@@ -147,6 +154,10 @@ export function validate(key, value) {
         value[value.length - 1].when === 'default'
         ? ''
         : 'a list of { "when": <kind of task>, "model": <model> }, the last with "when": "default"'
+    case 'foresight_hours':
+      return typeof value === 'string' && validHours(value) ? '' : 'hours as HH:MM-HH:MM, e.g. 22:00-07:00, or "" for any time'
+    case 'foresight_idle_minutes':
+      return Number.isInteger(value) && value >= 5 ? '' : 'a whole number of minutes, 5 or more'
     case 'master_context':
       return typeof value === 'string' ? '' : 'a path to a file or folder, "none", or "" to be asked at start'
     case 'venv':
@@ -167,6 +178,7 @@ export function validate(key, value) {
       return isStringList(value) ? '' : 'a list of strings'
     case 'safety_hooks':
     case 'visual_output':
+    case 'foresight':
       return typeof value === 'boolean' ? '' : 'true or false'
     case 'checks.changed':
       return Array.isArray(value) && value.every(checkShape) ? '' : 'a list of { name, when, run } checks'
@@ -223,6 +235,8 @@ export function describe(root) {
       shown = entries.length === 0 ? '(none)' : entries.map(([k, x]) => `${k}=${x}`).join(', ')
     } else if (key === 'master_context') {
       shown = v === '' ? '(not set: the coordinator asks at start)' : v === 'none' ? 'none (not used)' : v
+    } else if (key === 'foresight') {
+      shown = v ? 'true (experimental)' : 'false'
     } else if (key === 'usage_pause_percent') {
       shown = v === 0 ? '0 (off)' : `${v}%`
     } else if (Array.isArray(v)) {

@@ -141,6 +141,16 @@ you ──> coordinator session ──> .claude/queue/queue.md
   what holds up, has workers fix it, and reviews the fixed parts again, two rounds at most.
   It runs swarms on its own inside a contract; on everyday work it suggests one and you
   decide. The bar is in [docs/reviewer.md](docs/reviewer.md).
+- **Foresight** (experimental, off by default). With `foresight` on, when the queue is quiet
+  in the foresight hours (22:00 to 07:00 by default), you have been away an hour, no contract
+  runs and the machine is idle, the coordinator does the next thing you would most likely
+  want: usually something new on the road your goals and recent work point to, sometimes an
+  improvement, a fix or research. Each item is finished, reviewed, and left on its own
+  `foresight-` branch with a note; you get a summary when you are back and keep what you like.
+  It spends within a budget: a reserve for your day, the rest of the weekly usage spread over
+  the nights until it resets, all of it when the reset is near, with cheaper models and fewer
+  items when it is tight. Several rounds a night when there is time. The guide is
+  [docs/foresight.md](docs/foresight.md).
 - **Helpers.** Your other open sessions can take work the workers should not have access for,
   such as server work. Tell the coordinator which session is for what.
 - **Other sessions** in the repository get a four-line note at start (from the plugin's
@@ -178,6 +188,9 @@ instructions in [docs/worker.md](docs/worker.md).
 | `lock_stale_hours` | `4` | A coordinator lock not refreshed for this long is ignored. |
 | `usage_pause_percent` | `95` | When the 5-hour or weekly usage limit reaches this percent, the queue pauses until it resets. `0` turns it off. |
 | `visual_output` | `true` | The coordinator shows choices, finished work, status and explanations as tables and box-drawing diagrams, drawn by itself from the workers' reports, and links screenshots workers took when they help you judge the result. `false` for plain lines. |
+| `foresight` | `false` | Experimental. Work nobody asked for yet, when the queue is quiet and you are away (above). |
+| `foresight_hours` | `"22:00-07:00"` | When foresight may run, local time; `""` for any time you are away. |
+| `foresight_idle_minutes` | `60` | Minutes since your last message to the coordinator before foresight starts. |
 | `one_at_a_time` | `[]` | Kinds of task that never run two at once, e.g. `"tasks that add a database migration"`. |
 | `notes` | `[]` | Repo rules passed to every worker and merge agent. |
 | `helpers` | `[]` | `[{ "name": "<session name>", "for": "<what to send it>" }]`. |
@@ -283,6 +296,7 @@ node <plugin folder>/scripts/queue.mjs check --worktree .claude/worktrees/queue-
 node <plugin folder>/scripts/queue.mjs check --worktree . --full
 node <plugin folder>/scripts/queue.mjs config show
 node <plugin folder>/scripts/queue.mjs review split --target batch/<name> --parts 3
+node <plugin folder>/scripts/queue.mjs foresight check        # READY or WAIT, and tonight's budget
 ```
 
 `claude plugin list` shows where the plugin is installed.

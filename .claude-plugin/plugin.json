@@ -1,6 +1,6 @@
 {
   "name": "task-queue",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "A coordinator session that keeps a task queue and runs background Claude workers, each on its own branch and git worktree, merges finished branches into batch branches, builds large projects from approved contracts and checks work with review swarms.",
   "author": { "name": "Jovan Vasic" },
   "homepage": "https://github.com/jvasic/claude-queue",

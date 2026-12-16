@@ -26,6 +26,9 @@ REVIEW     /queue-review [batch]: cheap, fast reviewers check a batch in paralle
            the app; workers fix what they find and the fixed parts are reviewed again.
 CONTEXT    master_context (/queue-options) points at a file or folder about the company:
            people, goals, roadmap. The coordinator asks at start when none is set.
+FORESIGHT  Experimental, off by default (foresight in /queue-options). At night, when the
+           queue is quiet and you're away, the coordinator does the next thing you'd want,
+           on its own branch, within a usage budget; you get a summary when you're back.
 MERGE      Say "merge everything done" (goes into a batch branch), or /queue-merge <branch>.
 CLEAR      /queue-clear (merged and cancelled tasks). /queue-clear all also takes unmerged.
 LIMITS     When the 5-hour or weekly usage limit reaches 95% (usage_pause_percent in

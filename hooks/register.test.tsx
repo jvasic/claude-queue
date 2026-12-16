@@ -1,7 +1,7 @@
 import type { On } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 
-import { RESUME_PROMPT, findQueueDir, overLimit, parseListing, parseQueue, pausePrompt, resumeDue } from './register'
+import { FORESIGHT_PROMPT, RESUME_PROMPT, findQueueDir, inHours, overLimit, parseListing, parseQueue, pausePrompt, queueQuiet, resumeDue } from './register'
 
 const QUEUE = [
   '---',
@@ -449,4 +449,28 @@ test('the coordinator pauses at the usage limit, refuses agents, and resumes aft
   expect(toasts.filter(t => t.includes('the queue resumes')).length).toBe(1)
   const allowed = await $.tool.call({ tool: 'Agent', description: 'x', prompt: 'y' } as never)
   expect('deny' in allowed).toBe(false)
+})
+
+describe('foresight', () => {
+  const at = (h: number, m = 0): Date => new Date(2026, 11, 16, h, m)
+  test('hours across midnight, within a day, and any time', async () => {
+    expect(inHours('22:00-07:00', at(23))).toBe(true)
+    expect(inHours('22:00-07:00', at(3))).toBe(true)
+    expect(inHours('22:00-07:00', at(7))).toBe(false)
+    expect(inHours('22:00-07:00', at(12))).toBe(false)
+    expect(inHours('13:00-14:30', at(14, 15))).toBe(true)
+    expect(inHours('', at(12))).toBe(true)
+    expect(inHours('nonsense', at(12))).toBe(false)
+  })
+  test('quiet: no waiting task of the user, at most half the slots busy', async () => {
+    const t = (tag: string): { title: string; tag: string } => ({ title: 'x', tag })
+    expect(queueQuiet([t('done'), t('running'), t('held')], 4)).toBe(true)
+    expect(queueQuiet([t('running'), t('running'), t('running')], 4)).toBe(false)
+    expect(queueQuiet([t('')], 4)).toBe(false)
+  })
+  test('the prompt names the check and the skill section', async () => {
+    expect(FORESIGHT_PROMPT).toMatch(/^\[task-queue\] Foresight/)
+    expect(FORESIGHT_PROMPT).toMatch(/foresight check/)
+    expect(FORESIGHT_PROMPT).toMatch(/"Foresight" section/)
+  })
 })

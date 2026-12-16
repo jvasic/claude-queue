@@ -1,6 +1,7 @@
 // The plugin's command hooks. hooks/hooks.json starts Node for them only in a repository with
 // a queue (a cheap file test in the shell comes first), and they always exit 0.
-//   prompt-submit (UserPromptSubmit): in the coordinator's session, refresh the lock.
+//   prompt-submit (UserPromptSubmit): in the coordinator's session, refresh the lock and note
+//     when the user last wrote (for foresight; the pane's own [task-queue] prompts do not count).
 //   session-end (SessionEnd): when the coordinator's session ends, drop its marker and release
 //     the lock.
 //   pre-tool-use (PreToolUse, safety_hooks): for a queue worker only (a subagent whose id is a
@@ -15,6 +16,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { loadConfig } from './config.mjs'
+import { notePrompt } from './foresight.mjs'
 import { lockPath, markerPath } from './lock.mjs'
 import { readQueue } from './queuefile.mjs'
 import { exists, isInside, mainRootFast, queueDir } from './repo.mjs'
@@ -44,6 +46,7 @@ export function handle(event, input) {
   if (event === 'prompt-submit') {
     if (heldBy(root, input.session_id) && exists(lockPath(root))) {
       fs.writeFileSync(lockPath(root), new Date().toISOString() + '\n')
+      notePrompt(root, input.prompt)
     }
   } else if (event === 'session-end') {
     if (heldBy(root, input.session_id)) {

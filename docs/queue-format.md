@@ -15,6 +15,9 @@ carry a copy, merges never see it, and no tracked file changes.
 | `research/` | Notes, reports and screenshots workers write to outlive their worktree, one folder per slug. |
 | `contracts/<name>.md` | Contracts: the specs of large projects, written by a contract writer, run by the coordinator. Format in [contract.md](contract.md). |
 | `reviews/<target>.md` | The review swarm rounds on a branch or piece of work: verdicts, kept findings, what was fixed. |
+| `foresight/` | Foresight: `state.json` (tonight's start and usage reading), `<night>.md` (the morning note), `ideas.md` (each item and how the user took it). |
+| `.usage` | The pane's last usage reading, for the foresight budget. |
+| `.last-prompt` | When the user last wrote to the coordinator, for foresight. |
 | `context.md` | A master context written with the coordinator, when the user had none elsewhere (`master_context` names it). |
 | `tasks/<slug>.json` | The commit each task started from. Checks measure changes from it. |
 | `runs/` | Logs of background full-suite runs. |
@@ -57,6 +60,7 @@ records the result. Edit the file by hand only when no coordinator runs.
   | `> free: <what the user allowed>` | The safety hook does not hold this task's worker (a release that pushes, a cleanup in the main tree). |
   | `> worktree:`, `> done:`, `> remains:` | On a `[paused]` task: where its worktree is, what is finished, what is left. |
   | `> contract: <name> [<task id>]` | A contract's task (`T3`), or, with no task id and no branch, the writer of that contract. |
+  | `> foresight: <night>` | Foresight work nobody asked for yet, started on that night. Its branch stays unmerged until the user keeps it. |
   | `> review: <target>` / `> slug: <slug>` | A review swarm reviewer of that branch or work, and its slug (its review worktree is `.claude/worktrees/review-<slug>`). Removed when it reports. |
 
 - `Also: <text>` lines in a prompt are work added later to a running task.

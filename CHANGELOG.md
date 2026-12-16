@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0 - 2026-12-16
+
+- Foresight (experimental, `foresight`, off by default): when the queue is on but quiet, in
+  the foresight hours (`foresight_hours`, 22:00-07:00 by default), with you away
+  (`foresight_idle_minutes`, 60), no contract running, slots free and the machine idle, the
+  coordinator does the next thing you would most likely want before you ask. A scout reads
+  your goals, recent work and loose ends and proposes candidates; the best are built on their
+  own `foresight-` branches, reviewed, and summed up for you when you are back. Several rounds
+  a night when there is time. `queue.mjs foresight check` says whether a round may start and
+  how much usage the night may spend: a reserve is kept for your day, the rest of the weekly
+  usage is spread over the nights until the reset, and all of it may go when the reset is
+  under a day away. When it is tight, foresight does fewer things on cheaper models rather
+  than worse ones.
+- The pane writes its usage reading to `.claude/queue/.usage` every minute, and the prompt
+  hook notes when you last wrote to the coordinator.
+
 ## 0.4.0 - 2026-12-16
 
 - Master context (`master_context`): a file or folder about the company the work is for, its

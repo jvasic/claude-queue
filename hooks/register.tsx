@@ -12,7 +12,12 @@ import type { LimitPause, PeerSession, QueueTask, ToolSeen } from '../types'
 // It also watches the account's usage limits (the 5-hour and weekly windows). When one reaches
 // usage_pause_percent it writes .claude/queue/.limit-pause, refuses new agents, and asks the
 // coordinator to pause the queue; once that window has reset it removes the file and asks the
-// coordinator to resume.
+// coordinator to resume. Every minute it writes the reading to .claude/queue/.usage, for the
+// script's foresight budget.
+//
+// Foresight (experimental, off by default): when the queue is quiet in the foresight hours and
+// the user has been away long enough, it asks the coordinator, at most every half hour, to run
+// `queue.mjs foresight check` and start a foresight round if that says READY.
 
 const PANE = 'queue'
 const DIR = ['.claude', 'queue']
@@ -41,6 +46,16 @@ let pauseAt = DEFAULT_PAUSE_AT
 const RESUME_GRACE_MS = 60_000
 // One pause or resume at a time: the timer and session.measure can see the same reading.
 let switching = false
+
+// The last usage reading, written to .usage with each lock refresh.
+let lastLimits: readonly SessionRateLimit[] = []
+
+// Foresight settings from config.json, reread each refresh.
+let foresightOn = false
+let foresightHours = '22:00-07:00'
+let foresightIdleMinutes = 60
+const NUDGE_EVERY_MS = 30 * 60_000
+let lastNudge = 0
 
 // ListAgents is asked every SESSION_EVERY refreshes, not every refresh.
 const SESSION_EVERY = 5
@@ -151,6 +166,26 @@ export function pausePrompt(pause: LimitPause, threshold: number): string {
   ].join(' ')
 }
 
+// Whether local time t is inside "HH:MM-HH:MM" (across midnight too); "" is always inside.
+export function inHours(spec: string, t: Date): boolean {
+  if (spec === '') return true
+  const m = /^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/.exec(spec.trim())
+  if (!m) return false
+  const from = Number(m[1]) * 60 + Number(m[2])
+  const to = Number(m[3]) * 60 + Number(m[4])
+  const now = t.getHours() * 60 + t.getMinutes()
+  return from <= to ? now >= from && now < to : now >= from || now < to
+}
+
+// The queue is quiet: none of the user's tasks waits and at most half the slots are busy.
+export function queueQuiet(list: readonly QueueTask[], max: number): boolean {
+  if (list.some(t => t.tag === '')) return false
+  return list.filter(t => t.tag === 'running').length <= max / 2
+}
+
+export const FORESIGHT_PROMPT =
+  '[task-queue] Foresight: the queue is quiet and the user is away. Run `queue.mjs foresight check`; if it prints READY, start a foresight round as the "Foresight" section of the queue-start skill says, within its BUDGET. If it prints WAIT, do nothing and answer in one line.'
+
 export const RESUME_PROMPT =
   '[task-queue] The usage limit has reset. Resume the queue, as the "Usage limit pause" section of the queue-start skill says: [paused] tasks first, then the waiting ones, within max_workers.'
 
@@ -232,9 +267,15 @@ async function refresh($: EngineInterface): Promise<void> {
     const cfg = JSON.parse(await $.fs.read(await queueFile($, 'config.json'))) as {
       max_workers?: number
       usage_pause_percent?: number
+      foresight?: boolean
+      foresight_hours?: string
+      foresight_idle_minutes?: number
     }
     if (typeof cfg.max_workers === 'number') await $.state.set(maxWorkers, cfg.max_workers)
     pauseAt = typeof cfg.usage_pause_percent === 'number' ? cfg.usage_pause_percent : DEFAULT_PAUSE_AT
+    foresightOn = cfg.foresight === true
+    foresightHours = typeof cfg.foresight_hours === 'string' ? cfg.foresight_hours : '22:00-07:00'
+    foresightIdleMinutes = typeof cfg.foresight_idle_minutes === 'number' ? cfg.foresight_idle_minutes : 60
   } catch {
     // Keep the last value.
   }
@@ -245,11 +286,16 @@ async function refresh($: EngineInterface): Promise<void> {
   await $.state.set(firstSeen, seen)
   await $.state.set(now, t)
   try {
-    await checkUsage($, (await $.session.usage()).rateLimits)
+    lastLimits = (await $.session.usage()).rateLimits
+    await checkUsage($, lastLimits)
   } catch {
     // No reading this time: the next refresh or measurement tries again.
   }
-  if (ticks % LOCK_EVERY === 0) await refreshLock($)
+  if (ticks % LOCK_EVERY === 0) {
+    await refreshLock($)
+    await writeUsage($, t)
+    await nudgeForesight($, t)
+  }
   if (ticks++ % SESSION_EVERY === 0) await refreshSessions($, agents)
   await fitHeight($)
 }
@@ -307,6 +353,42 @@ async function checkUsage($: EngineInterface, limits: readonly SessionRateLimit[
   } finally {
     switching = false
   }
+}
+
+async function writeUsage($: EngineInterface, t: number): Promise<void> {
+  if ((await $.state.get(isActive)).value !== true || lastLimits.length === 0) return
+  try {
+    await $.fs.write(await queueFile($, '.usage'), JSON.stringify({ at: new Date(t).toISOString(), rateLimits: lastLimits }) + '\n')
+  } catch {
+    // The script then reports no usage reading.
+  }
+}
+
+// When the user last wrote to the coordinator; the hook writes it. Without one, the time
+// the pane started counts.
+async function lastPromptAt($: EngineInterface, fallback: number): Promise<number> {
+  try {
+    const t = Date.parse((await $.fs.read(await queueFile($, '.last-prompt'))).trim())
+    return Number.isNaN(t) ? fallback : t
+  } catch {
+    return fallback
+  }
+}
+
+let activeSince = 0
+
+async function nudgeForesight($: EngineInterface, t: number): Promise<void> {
+  if (!foresightOn || (await $.state.get(isActive)).value !== true) return
+  if ((await $.state.get(limitPause)).value) return
+  if (t - lastNudge < NUDGE_EVERY_MS) return
+  if (!inHours(foresightHours, new Date(t))) return
+  if (t - (await lastPromptAt($, activeSince)) < foresightIdleMinutes * 60_000) return
+  const list = (await $.state.get(tasks)).value ?? []
+  const max = (await $.state.get(maxWorkers)).value ?? 4
+  if (!queueQuiet(list, max)) return
+  lastNudge = t
+  // Waits for the coordinator to be idle, so it never cuts into a turn.
+  void $.prompt.submit({ text: FORESIGHT_PROMPT }).catch(() => {})
 }
 
 // Keeps the lock fresh while this session holds it. If the marker names another session, a
@@ -400,6 +482,7 @@ function deactivate(): void {
 async function activate($: EngineInterface): Promise<void> {
   await $.state.set(isActive, true)
   ticks = 0
+  activeSince = await $.clock.now()
   await refresh($)
   if (timer === undefined) timer = $.clock.every(TICK_MS, () => void refresh($).catch(() => {}))
   askedRows = Math.max(MIN_ROWS, wantedRows)

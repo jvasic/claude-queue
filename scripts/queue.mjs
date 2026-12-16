@@ -9,6 +9,7 @@
 //   queue.mjs worktree create --slug <s> [--base <ref>] [--resume]
 //   queue.mjs worktree create --kind review --slug <s> --base <ref>
 //   queue.mjs worktree remove|path|link --slug <s> [--kind task|merge|review]
+//   queue.mjs foresight check                       may foresight start a round now, and its budget
 //   queue.mjs review split --target <ref> [--base <ref>] [--parts <n>]   divide a diff for a swarm
 //   queue.mjs check --worktree <path> [--tests <a,b>] [--base <ref>]
 //   queue.mjs check --worktree <path> --full [--wait-minutes <n>]   full suite, in the background
@@ -22,6 +23,7 @@ import { init } from './lib/init.mjs'
 import { limit } from './lib/limit.mjs'
 import { lock } from './lib/lock.mjs'
 import { QueueError, mainRoot } from './lib/repo.mjs'
+import { check as foresightCheck } from './lib/foresight.mjs'
 import { split } from './lib/review.mjs'
 import { create, createReview, link, remove, worktreePath } from './lib/worktree.mjs'
 
@@ -35,6 +37,7 @@ const USAGE = `usage: queue.mjs <command>
   worktree remove --slug <slug> [--kind task|merge|review] [--discard]
   worktree path|link --slug <slug> [--kind task|merge|review]
   review split --target <ref> [--base <ref>] [--parts <n>]
+  foresight check
   check --worktree <path> [--tests <a,b>] [--base <ref>]
   check --worktree <path> --full [--wait-minutes <n>]
   check --wait <run id> [--wait-minutes <n>]
@@ -115,6 +118,12 @@ async function main(argv) {
       } else if (action === 'remove') r = remove(root, opts.slug, kind, { testFallback: opts.testFallback === true, discard: opts.discard === true })
       else if (action === 'link') r = link(root, opts.slug, kind)
       else throw new QueueError(`unknown worktree action: ${action} (create, remove, path, link)`)
+      say(r.lines)
+      return r.code
+    }
+    case 'foresight': {
+      if (words[0] !== 'check') throw new QueueError('foresight check')
+      const r = foresightCheck(mainRoot())
       say(r.lines)
       return r.code
     }
