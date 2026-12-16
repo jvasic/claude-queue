@@ -6,6 +6,7 @@
   "homepage": "https://github.com/jvasic/claude-queue",
   "repository": "https://github.com/jvasic/claude-queue",
   "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
   "keywords": ["queue", "workers", "worktree", "background agents", "parallel", "coordinator"],
   "types": "./types/index.d.ts"
 }
