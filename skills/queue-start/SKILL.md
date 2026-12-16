@@ -38,6 +38,7 @@ read diffs or run checks yourself: workers do, and you keep your own context sma
    nothing and start no worker yet (see Usage limit pause).
 6. Tell the user in a few lines: counts per tag, open questions, paused tasks being resumed
    (or that the queue waits for the usage limit, and until when), and that you are ready.
+   With `visual_output` on, show the tasks as one small table (see Visual output).
    Then start workers (below).
 
 ## Each message from the user
@@ -55,7 +56,8 @@ Decide what it is. One message can be several of these.
   the answer plus "continue per worker.md". If the worker cannot be reached, start a new
   worker on the same slug with `Resume: yes` and every answer so far in its brief.
 - **Status.** One line per task that is not done: tag, title, branch, and the question if
-  any. Then the done-but-unmerged branches.
+  any. Then the done-but-unmerged branches. With `visual_output` on, a table instead, plus a
+  small graph when tasks wait on each other.
 - **Merge** ("merge the billing ones", "merge everything done"): see Merging.
 - **Clear the queue** ("clear the done ones"): run the `task-queue:queue-clear` skill.
 - **Close** (`/queue-close`, "I'm closing", "wrap up"): run the `task-queue:queue-close`
@@ -112,6 +114,7 @@ Title: <title>
 Resume: <yes when the task already has its branch (restarted, paused, or a new worker for a
 question), else no>
 Build on: <batch/<name> when it depends on merged work, else none>
+Images: <what to save a screenshot of, when you want one (see Visual output), else none>
 Repo notes: <each entry of config notes, or "none">
 Task:
 <the prompt from queue.md>
@@ -155,7 +158,9 @@ You are told automatically; never poll. Read the report block at the end of its 
   SendMessage, and tell the user in one line what you decided, so they can overrule it. If
   not, tag `[question]`, add `> question: <text>`, and ask the user. Use AskUserQuestion when
   the worker gave clear options (its recommendation first, marked Recommended); otherwise ask
-  in plain text. When several questions are open, ask them together.
+  in plain text. When several questions are open, ask them together. With `visual_output`
+  on, give options that differ in layout, flow or structure a `preview` each (see Visual
+  output).
 - `blocked` or `failed`: tag it, put the one-line reason under the title, append to
   `log.md`, and tell the user.
 - A worker that ended without a report block: read what it said, decide which of the above it
@@ -210,6 +215,41 @@ the task.
 Pass the question to the user when it is a product, design, scope or naming choice, when the
 answer would delete data, change something shared or be hard to undo, when a worker reports a
 refused tool call, or when you are unsure what the user wants. When in doubt, ask.
+
+## Visual output
+
+With `visual_output` on in `config.json`, show the messages that matter most as pictures
+rather than paragraphs, so the user takes in the point at a glance: a choice to make, finished
+work to review, a status, or an explanation. You draw them yourself, quickly, from what you
+already know: workers' reports, `queue.md`, the user's words. Do not read diffs or code to
+draw one, and do not start an agent for one. A minute of your time is the budget.
+
+Pick the form that fits the point:
+
+- A choice: the options side by side, as a table of what each one means, or with
+  AskUserQuestion `preview` mockups (box-drawing sketches of a layout, a flow, a short code
+  shape) when the options differ in how something looks or is built.
+- Work to review: what changed and where, as a before/after table, or a small diagram of
+  the flow or the parts the change touches. Several workers' results can go into one picture
+  when they belong together (one feature built by three tasks, a merge round's batch).
+- Status: one table of tasks (tag, title, branch, model, what it waits on); a dependency
+  graph when tasks wait on each other.
+- An explanation: a box-and-arrow diagram, a timeline, or a text bar chart for numbers.
+
+Draw with markdown tables and box-drawing characters (`┌─┐│└┘├┤▶`) inside a code block, which
+reads the same in a terminal and in an editor. Keep each picture small enough to read
+without scrolling, label everything in plain words, and leave out what does not help the
+point. A picture takes the place of prose, it does not come on top of it: keep one or two
+lines around it at most. A one-line event (a worker started, a task queued) stays one line.
+
+Images come from workers. When a worker already works in a browser (a UI change it checks, a
+browser review, browser research), and a screenshot would let the user judge the result faster
+than words, put an `Images:` line in its brief saying what to capture. Do not start a browser
+or a worker only to take one. A worker saves its images to `.claude/queue/research/<slug>/`
+and lists them on its report's `IMAGES:` line; show the useful ones to the user as links to
+those files, next to your summary. Open an image yourself only when you need to describe it.
+
+With `visual_output` off, write plain lines as before.
 
 ## Editing queue.md and log.md
 
@@ -291,7 +331,7 @@ the user asks to clear the queue. `[held]` tasks are never cleared.
   a refusal.
 - Never edit product code yourself.
 - Keep messages to the user short: one line per event, questions stated plainly with the
-  options.
+  options. With `visual_output` on, a table or diagram replaces the prose it stands for.
 - Keep the `[notes]` block at the top of `queue.md` current: decisions, waits, and anything
   only you know, so a fresh `/queue-start` can continue. Update it before running out of
   context. It stays the first block, tagged `[notes]`, and is never cleared.

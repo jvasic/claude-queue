@@ -25,6 +25,9 @@ CLEAR      /queue-clear (merged and cancelled tasks). /queue-clear all also take
 LIMITS     When the 5-hour or weekly usage limit reaches 95% (usage_pause_percent in
            /queue-options; 0 is off), workers save their work and the queue pauses. It
            resumes by itself once the limit resets.
+VISUALS    The coordinator shows choices, finished work and status as tables and diagrams,
+           with screenshots when a worker took them. visual_output false in /queue-options
+           turns it off.
 CLOSE      /queue-close before you close the session: workers save their work, tasks are
            marked [paused], and the next /queue-start resumes them.
 

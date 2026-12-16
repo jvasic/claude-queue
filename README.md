@@ -152,6 +152,7 @@ instructions in [docs/worker.md](docs/worker.md).
 | `venv` | `".venv"` | Python virtualenv whose `bin` (`Scripts` on Windows) is put first on `PATH` for checks; `""` for none. |
 | `lock_stale_hours` | `4` | A coordinator lock not refreshed for this long is ignored. |
 | `usage_pause_percent` | `95` | When the 5-hour or weekly usage limit reaches this percent, the queue pauses until it resets. `0` turns it off. |
+| `visual_output` | `true` | The coordinator shows choices, finished work, status and explanations as tables and box-drawing diagrams, drawn by itself from the workers' reports, and links screenshots workers took when they help you judge the result. `false` for plain lines. |
 | `one_at_a_time` | `[]` | Kinds of task that never run two at once, e.g. `"tasks that add a database migration"`. |
 | `notes` | `[]` | Repo rules passed to every worker and merge agent. |
 | `helpers` | `[]` | `[{ "name": "<session name>", "for": "<what to send it>" }]`. |

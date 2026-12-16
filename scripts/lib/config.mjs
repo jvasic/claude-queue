@@ -18,6 +18,7 @@ export const DEFAULTS = {
   max_workers: 4,
   lock_stale_hours: 4,
   usage_pause_percent: 95,
+  visual_output: true,
   model_rules: DEFAULT_MODEL_RULES,
   models: { merge: 'opus' },
   worktree_links: [],
@@ -47,6 +48,7 @@ export const SETTINGS = [
   ['venv', 'Python virtualenv folder whose bin directory is put first on PATH for checks; "" for none.'],
   ['lock_stale_hours', 'A coordinator lock not refreshed for this many hours is ignored.'],
   ['usage_pause_percent', 'When the 5-hour or weekly usage limit reaches this percent, workers save their work and the queue pauses until the limit resets; 0 turns it off.'],
+  ['visual_output', 'true: the coordinator shows its key messages as tables and box-drawing diagrams, and links screenshots workers already took when they help.'],
   ['one_at_a_time', 'Kinds of task that never run two at once, e.g. "tasks that add a database migration".'],
   ['notes', 'Repo rules passed to every worker and merge agent, one string each.'],
   ['helpers', 'Other open sessions and what to send them: [{ "name": ..., "for": ... }].'],
@@ -156,6 +158,7 @@ export function validate(key, value) {
     case 'safety_allow':
       return isStringList(value) ? '' : 'a list of strings'
     case 'safety_hooks':
+    case 'visual_output':
       return typeof value === 'boolean' ? '' : 'true or false'
     case 'checks.changed':
       return Array.isArray(value) && value.every(checkShape) ? '' : 'a list of { name, when, run } checks'

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 - 2026-12-16
+
+- Visual output (`visual_output`, on by default): the coordinator shows the messages that
+  matter most as markdown tables and box-drawing diagrams it draws itself from the workers'
+  reports. Choices come side by side, with sketch previews when the options differ in layout
+  or structure; finished work as a before/after or a diagram of what changed, sometimes
+  several tasks in one picture; status as a table. When a worker already works in a browser,
+  the coordinator can ask it for screenshots, which it saves to `.claude/queue/research/<slug>/`
+  and lists on a new `IMAGES:` report line, and you get links to them. Set it to `false` for
+  plain lines.
+
 ## 0.2.2 - 2026-12-16
 
 - 50 more coordinator nicknames, codename style (Meridian, Kairos, Parallax, Helix, Aegis and more).

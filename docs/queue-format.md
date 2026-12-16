@@ -12,7 +12,7 @@ carry a copy, merges never see it, and no tracked file changes.
 | `log.md` | One entry per finished task, written by the coordinator. |
 | `merged.md` | Branches already applied by `/queue-merge`. |
 | `images/` | Images referenced by tasks (optional). |
-| `research/` | Notes and reports workers write to outlive their worktree, one folder per slug. |
+| `research/` | Notes, reports and screenshots workers write to outlive their worktree, one folder per slug. |
 | `tasks/<slug>.json` | The commit each task started from. Checks measure changes from it. |
 | `runs/` | Logs of background full-suite runs. |
 | `git-hooks/` | The commit guard the task worktrees use. |
