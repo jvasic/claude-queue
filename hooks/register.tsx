@@ -57,6 +57,16 @@ let askedRows = 0
 const NICKNAMES = [
   'Otter', 'Falcon', 'Maple', 'Comet', 'Badger', 'Juniper', 'Pebble', 'Heron', 'Cobalt',
   'Lynx', 'Saffron', 'Quartz', 'Willow', 'Kestrel', 'Ember', 'Fjord', 'Marten', 'Basil',
+  // Liminal and threshold
+  'Limen', 'Meridian', 'Vesper', 'Equinox', 'Solstice', 'Nadir', 'Zenith', 'Verge', 'Crux', 'Apogee',
+  // Cognitive and mental
+  'Noesis', 'Praxis', 'Logos', 'Ethos', 'Aether', 'Gnosis', 'Qualia', 'Telos', 'Axiom', 'Kairos',
+  // Light, optics, acoustics
+  'Prism', 'Echo', 'Resonance', 'Lumen', 'Parallax', 'Aperture', 'Spectrum', 'Caustic', 'Cadence', 'Pulse',
+  // Topology and knots
+  'Torus', 'Vertex', 'Cusp', 'Mobius', 'Vector', 'Tensor', 'Splice', 'Lattice', 'Helix', 'Simplex',
+  // Mythic and archetypal
+  'Aegis', 'Oracle', 'Chimera', 'Janus', 'Cipher', 'Siren', 'Titan', 'Zephyr', 'Golem', 'Muses',
 ]
 
 // `lock acquire` or `lock release` in any spelling (the script by path, or a `Q` shell function);
