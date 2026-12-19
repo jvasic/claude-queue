@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.6.0
+
+- Added two read-only skills. /queue-doctor inspects queue health and recovery needs.
+  /queue-preview shows local batches and individual tasks with check evidence and artifacts.
+- Workers can use an isolated worktree, an approved existing folder, both, or no checkout.
+  A dedicated worker type waits for registration. Folder grants and push permission are
+  separate. Legacy free notes no longer disable guards. Ordinary sessions stay unaffected.
+- Cleanup verifies ownership and leaves unexpected, locked or unregistered folders alone.
+  Pre-upgrade worktrees without ownership records need manual inspection. Legacy migration
+  refuses tracked or ambiguous folders. New presets omit environment files.
+- Merges squash pinned tips on private integration branches. Only a successful full suite
+  on that clean tip permits publication. Keep original and recovery branches. Interrupted
+  merges retain their round details. The target must be local and unchecked-out.
+- Changed checks distinguish skipped and incomplete runs, handle spaces and support argv
+  arrays. Complex dynamic shell templates need conversion to arrays. Empty full suites
+  cannot certify a merge. Full-suite reports include the commit, process and last output.
+- Coordinator leases protect refresh and release. Pane heartbeats cannot revive an old
+  lock. The pane highlights decisions and previews, and checks overlapping usage limits.
+- Foresight supports off (default), suggest and build. Old true selects build. New defaults
+  limit starts to one round and one item per night and stop at a three-point weekly
+  account delta. Missing or stale readings suspend starts. See docs/foresight.md.
+- Reviewers use pinned commits and can report inconclusive results. Unanswered questions
+  survive close and resume. Branch tasks use stable IDs and explicit roles.
+
 ## 0.5.0 - 2026-12-16
 
 - Foresight (experimental, `foresight`, off by default): when the queue is on but quiet, in

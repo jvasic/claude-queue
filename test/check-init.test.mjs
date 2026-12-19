@@ -82,7 +82,7 @@ test('check: nothing changed passes and says so, measured from the recorded base
   assert.equal(r.code, 0, r.out)
   assert.match(r.out, /base: [0-9a-f]{9} \(recorded when the task started, from main\)/)
   assert.match(r.out, /nothing to check/)
-  assert.match(r.out, /RESULT PASS/)
+  assert.match(r.out, /RESULT SKIPPED/)
 })
 
 test('check: runs only matching checks, on changed files, untracked included', () => {

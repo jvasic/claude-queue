@@ -15,6 +15,8 @@ import {
   QUEUE_DIR,
   QueueError,
   WORKTREE_DIR,
+  assertLocal,
+  gitOk,
   currentBranch,
   excludeFile,
   exists,
@@ -87,6 +89,7 @@ export function keepOut(root, { dryRun = false } = {}) {
   const current = exists(file) ? fs.readFileSync(file, 'utf8') : ''
   const sep = current === '' || current.endsWith('\n') ? '' : '\n'
   fs.appendFileSync(file, `${sep}# task-queue plugin: queue state and task worktrees\n${missing.map(k => k.line).join('\n')}\n`)
+  if (KEEP_OUT.some(k => !isIgnored(root, k.probe))) throw new QueueError('Git still exposes queue files. Inspect ignore rules before setup.')
   return [`added to .git/info/exclude: ${missing.map(k => k.line).join(' ')}`]
 }
 
@@ -120,15 +123,20 @@ function already(root, q) {
 
 function migrate(root, legacy, q) {
   const lock = path.join(legacy, '.running')
-  try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(legacy, 'config.json'), 'utf8'))
-    const hours = Number(cfg.lock_stale_hours ?? DEFAULTS.lock_stale_hours)
-    if (Date.now() - fs.statSync(lock).mtimeMs < hours * 3600 * 1000) {
-      throw new QueueError(`a coordinator holds the lock in ${LEGACY_QUEUE_DIR}/: close it with /queue-close first, then run /queue-init again`)
-    }
-  } catch (e) {
-    if (e instanceof QueueError) throw e
+  let cfg
+  try { cfg = JSON.parse(fs.readFileSync(path.join(legacy, 'config.json'), 'utf8')) }
+  catch { throw new QueueError('ambiguous legacy folder: invalid config.json, nothing moved') }
+  const hours = Number(cfg?.lock_stale_hours ?? DEFAULTS.lock_stale_hours)
+  if (exists(lock) && (!(hours > 0) || Date.now() - fs.statSync(lock).mtimeMs < hours * 3600000)) {
+    throw new QueueError('a coordinator holds the lock in claude-queue/: close it with /queue-close first')
   }
+  const tasks = path.join(legacy, 'queue.md')
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg) || !exists(tasks) ||
+      !/^---\s*$/m.test(fs.readFileSync(tasks, 'utf8')) ||
+      gitOk(['ls-files', '--', LEGACY_QUEUE_DIR], root)) {
+    throw new QueueError('ambiguous or tracked claude-queue/ folder. Review the proposed move to .claude/queue/ manually. Nothing moved.')
+  }
+  const kept = keepOut(root)
   fs.mkdirSync(path.dirname(q), { recursive: true })
   try {
     fs.renameSync(legacy, q)
@@ -138,7 +146,7 @@ function migrate(root, legacy, q) {
   for (const f of ['.running', '.runner-session']) fs.rmSync(path.join(q, f), { force: true })
   const lines = [`moved ${LEGACY_QUEUE_DIR}/ to ${toPosix(QUEUE_DIR)}/ (queue, log, settings and research kept)`]
   writeStateFiles(q, lines)
-  lines.push(...keepOut(root))
+  lines.push(...kept)
   lines.push(...leftovers(root))
   lines.push(`MIGRATED ${q}`)
   return lines
@@ -147,16 +155,25 @@ function migrate(root, legacy, q) {
 export function init(root, { preset = 'none' } = {}) {
   readPreset(preset)
   const q = queueDir(root)
+  assertLocal(root, q)
+  assertLocal(root, path.join(root, WORKTREE_DIR))
+  if (gitOk(['ls-files', '--', toPosix(QUEUE_DIR), toPosix(WORKTREE_DIR)], root)) {
+    throw new QueueError('tracked paths under the queue or worktree directory. Nothing changed.')
+  }
   if (exists(path.join(q, 'config.json'))) return already(root, q)
   const legacy = legacyQueueDir(root)
-  if (exists(path.join(legacy, 'config.json')) && !exists(q)) return migrate(root, legacy, q)
+  if (exists(path.join(legacy, 'config.json'))) {
+    assertLocal(root, legacy)
+    if (exists(q)) throw new QueueError('partial destination .claude/queue/ exists. Nothing moved.')
+    return migrate(root, legacy, q)
+  }
+  const kept = keepOut(root)
 
   const lines = []
   fs.mkdirSync(q, { recursive: true })
   const dir = toPosix(QUEUE_DIR)
   writeIfMissing(path.join(q, 'config.json'), JSON.stringify(buildConfig(root, preset), null, 2) + '\n', lines, `${dir}/config.json (preset ${preset})`)
   writeStateFiles(q, lines)
-  const kept = keepOut(root)
   lines.push(...(kept.length > 0 ? kept : ['kept .git/info/exclude (git already ignores both folders)']))
   lines.push(`INITIALIZED ${q}`)
   return lines

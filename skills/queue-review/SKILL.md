@@ -6,10 +6,10 @@ argument-hint: "<batch/name | branch | path> [what to focus on]"
 
 `Q` means `node "${CLAUDE_PLUGIN_ROOT}/scripts/queue.mjs"`, run from the repo root.
 
-If this session is not the coordinator: when `Q lock status` prints `LOCKED`, send the whole
-`/queue-review ...` line to the coordinator with SendMessage (find it with ListAgents; it is
-named `Queue Coordinator <nickname>`) and say so in one line. Otherwise tell the user to start
-`/queue-start` first, and stop.
+Outside the coordinator, check `Q lock status`. If unlocked, tell the user to start
+/queue-start and stop. If locked, match the owner from `Q doctor` to the session ID
+in ListAgents. A unique abbreviated ID is fine. Ask before forwarding if the match
+is ambiguous. Send the whole /queue-review line by SendMessage and confirm in one line.
 
 In the coordinator: the user has decided to run it. Follow "Review swarms" in the queue-start
 skill for the target given. Without a target, take the newest batch branch not yet merged into `base_branch`

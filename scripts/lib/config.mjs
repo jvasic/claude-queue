@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { validHours } from './foresight.mjs'
-import { QueueError, queueDir } from './repo.mjs'
+import { QueueError, assertLocal, queueDir, saveJson } from './repo.mjs'
 
 export const DEFAULT_MODEL_RULES = [
   {
@@ -20,7 +20,11 @@ export const DEFAULTS = {
   lock_stale_hours: 4,
   usage_pause_percent: 95,
   visual_output: true,
-  foresight: false,
+  foresight: 'off',
+  foresight_max_rounds: 1,
+  foresight_max_items: 1,
+  foresight_max_percent: 3,
+  foresight_areas: [],
   foresight_hours: '22:00-07:00',
   foresight_idle_minutes: 60,
   model_rules: DEFAULT_MODEL_RULES,
@@ -41,7 +45,7 @@ export const DEFAULTS = {
 // The settings /queue-options lists, in order, each with its one-line explanation.
 export const SETTINGS = [
   ['max_workers', 'Workers running at once (1 to 20). Review swarms use the free slots.'],
-  ['master_context', 'File or folder with the company, people, goals and roadmap the coordinator keeps in mind; workers get only the parts they need. Empty: asked at start; "none": not used.'],
+  ['master_context', 'File or folder with the company, people, goals and roadmap the coordinator keeps in mind; workers get only the parts they need. Empty: offered after the first task; "none": not used.'],
   ['model_rules', 'Which model a worker gets: the first rule whose "when" fits the task; the last rule is "default".'],
   ['models.merge', 'Model for the merge agent.'],
   ['models.contract', 'Model that writes contracts, the specs for large projects.'],
@@ -57,13 +61,17 @@ export const SETTINGS = [
   ['lock_stale_hours', 'A coordinator lock not refreshed for this many hours is ignored.'],
   ['usage_pause_percent', 'When the 5-hour or weekly usage limit reaches this percent, workers save their work and the queue pauses until the limit resets; 0 turns it off.'],
   ['visual_output', 'true: the coordinator shows its key messages as tables and box-drawing diagrams, and links screenshots workers already took when they help.'],
-  ['foresight', 'Experimental. true: when the queue is quiet in the foresight hours (user away, no contract running, slots free, machine idle), the coordinator starts work nobody asked for yet, the next best thing it foresees, within a usage budget.'],
+  ['foresight', 'Off by default. suggest ranks ideas only. build allows bounded local implementation. Legacy true means build.'],
+  ['foresight_max_rounds', 'Maximum rounds per night.'],
+  ['foresight_max_items', 'Maximum ideas or builds per night.'],
+  ['foresight_max_percent', 'Stop starting work after this many weekly account percentage points tonight.'],
+  ['foresight_areas', 'Allowed repository subfolders for builds. Empty allows the whole project.'],
   ['foresight_hours', 'When foresight may run, local time, e.g. 22:00-07:00; "" for any time the user is away.'],
   ['foresight_idle_minutes', 'Minutes since your last message to the coordinator before foresight may start.'],
   ['one_at_a_time', 'Kinds of task that never run two at once, e.g. "tasks that add a database migration".'],
   ['notes', 'Repo rules passed to every worker and merge agent, one string each.'],
   ['helpers', 'Other open sessions and what to send them: [{ "name": ..., "for": ... }].'],
-  ['safety_hooks', 'true: workers cannot push, stash, stage everything, or write outside their worktree. A task with a "> free:" line is exempt.'],
+  ['safety_hooks', 'Guard registered worker file tools and common Git commands. Per-task folders and optional push permission are separate. Shell writes are not sandboxed.'],
   ['safety_allow', 'Extra folders workers may write to with safety_hooks on (temp folders and .claude/queue/research/ always are).'],
 ]
 
@@ -73,6 +81,7 @@ export function configPath(root) {
 
 export function readRaw(root) {
   const p = configPath(root)
+  assertLocal(root, p)
   let text
   try {
     text = fs.readFileSync(p, 'utf8')
@@ -97,6 +106,11 @@ function legacyRules(models) {
 
 export function loadConfig(root) {
   const raw = readRaw(root)
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new QueueError('expected a config object')
+  for (const [key] of SETTINGS) {
+    const v = getPath(raw, key)
+    if (v !== undefined && validate(key, v)) throw new QueueError(key + ': ' + validate(key, v))
+  }
   return {
     ...DEFAULTS,
     ...raw,
@@ -122,8 +136,10 @@ function setPath(obj, key, value) {
 }
 
 const isStringList = v => Array.isArray(v) && v.every(x => typeof x === 'string')
+const hasCommand = c => (typeof c?.run === 'string' ? c.run.trim() !== '' : isStringList(c?.run) && !!c.run[0]) &&
+  (c.timeout_minutes === undefined || (Number.isFinite(c.timeout_minutes) && c.timeout_minutes > 0))
 const isCommandList = v =>
-  Array.isArray(v) && v.every(c => typeof c?.name === 'string' && typeof c?.run === 'string')
+  Array.isArray(v) && v.every(c => typeof c?.name === 'string' && hasCommand(c))
 
 // Returns an error message, or '' when the value fits the key.
 export function validate(key, value) {
@@ -135,11 +151,11 @@ export function validate(key, value) {
     case 'lock_stale_hours':
       return typeof value === 'number' && value > 0 ? '' : 'a number above 0'
     case 'branch_prefix':
-      return typeof value === 'string' && /^[A-Za-z0-9._/-]+$/.test(value) && !value.startsWith('/')
+      return typeof value === 'string' && /^[A-Za-z0-9._/-]+$/.test(value) && !value.startsWith('/') && !value.startsWith('-') && !value.includes('..')
         ? ''
         : 'a branch name prefix such as queue/ (letters, digits, . _ - /)'
     case 'base_branch':
-      return typeof value === 'string' && value.trim() !== '' && !/\s/.test(value) ? '' : 'a branch name'
+      return typeof value === 'string' && value.trim() !== '' && !/\s/.test(value) && !value.startsWith('-') ? '' : 'a branch name'
     case 'models.merge':
     case 'models.contract':
     case 'models.review':
@@ -154,6 +170,15 @@ export function validate(key, value) {
         value[value.length - 1].when === 'default'
         ? ''
         : 'a list of { "when": <kind of task>, "model": <model> }, the last with "when": "default"'
+    case 'foresight':
+      return [true, false, 'off', 'suggest', 'build'].includes(value) ? '' : 'off, suggest or build'
+    case 'foresight_max_rounds':
+    case 'foresight_max_items':
+      return Number.isInteger(value) && value >= 1 && value <= 20 ? '' : 'a whole number from 1 to 20'
+    case 'foresight_max_percent':
+      return Number.isFinite(value) && value > 0 && value <= 100 ? '' : 'a positive percent up to 100'
+    case 'foresight_areas':
+      return isStringList(value) && value.every(p => p && !path.isAbsolute(p) && !p.split(/[\\/]/).includes('..')) ? '' : 'relative project folders'
     case 'foresight_hours':
       return typeof value === 'string' && validHours(value) ? '' : 'hours as HH:MM-HH:MM, e.g. 22:00-07:00, or "" for any time'
     case 'foresight_idle_minutes':
@@ -178,7 +203,6 @@ export function validate(key, value) {
       return isStringList(value) ? '' : 'a list of strings'
     case 'safety_hooks':
     case 'visual_output':
-    case 'foresight':
       return typeof value === 'boolean' ? '' : 'true or false'
     case 'checks.changed':
       return Array.isArray(value) && value.every(checkShape) ? '' : 'a list of { name, when, run } checks'
@@ -194,7 +218,7 @@ export function validate(key, value) {
 }
 
 function checkShape(c) {
-  return typeof c?.name === 'string' && typeof c?.run === 'string' && isStringList(c?.when)
+  return typeof c?.name === 'string' && hasCommand(c) && isStringList(c?.when)
 }
 
 // The value as typed: JSON when it parses, else the plain string.
@@ -214,7 +238,7 @@ export function setSetting(root, key, value) {
   }
   const raw = readRaw(root)
   setPath(raw, key, value)
-  fs.writeFileSync(configPath(root), JSON.stringify(raw, null, 2) + '\n')
+  saveJson(configPath(root), raw)
   return raw
 }
 
@@ -232,11 +256,11 @@ export function describe(root) {
       shown = v.map(r => `${r.model} for ${r.when === 'default' ? 'everything else' : r.when}`).join('; ')
     } else if (key === 'check_env') {
       const entries = Object.entries(v)
-      shown = entries.length === 0 ? '(none)' : entries.map(([k, x]) => `${k}=${x}`).join(', ')
+      shown = entries.length === 0 ? '(none)' : entries.map(([k]) => `${k}=<masked>`).join(', ')
     } else if (key === 'master_context') {
-      shown = v === '' ? '(not set: the coordinator asks at start)' : v === 'none' ? 'none (not used)' : v
+      shown = v === '' ? '(not set: the coordinator asks after the first task)' : v === 'none' ? 'none (not used)' : v
     } else if (key === 'foresight') {
-      shown = v ? 'true (experimental)' : 'false'
+      shown = v === true ? 'true (experimental)' : String(v)
     } else if (key === 'usage_pause_percent') {
       shown = v === 0 ? '0 (off)' : `${v}%`
     } else if (Array.isArray(v)) {

@@ -1,12 +1,12 @@
 {
   "_comment": "Example for a Node / TypeScript repo with eslint, tsc and a jest or vitest test script, which run only the test paths passed after --. When the test script names its own files (node --test \"test/*.test.js\"), call the runner directly instead: node --test {tests}.",
-  "worktree_links": ["node_modules", ".env"],
+  "worktree_links": ["node_modules"],
   "venv": "",
   "checks": {
     "changed": [
-      { "name": "eslint", "when": ["*.{js,jsx,ts,tsx,mjs,cjs}"], "run": "npx eslint {files}" },
+      { "name": "eslint", "when": ["*.{js,jsx,ts,tsx,mjs,cjs}"], "run": ["npx","eslint","{files}"] },
       { "name": "typecheck", "when": ["*.{ts,tsx}"], "run": "npx tsc --noEmit" },
-      { "name": "test", "when": ["*.{js,jsx,ts,tsx,mjs,cjs}"], "run": "npm test --silent -- {tests}" }
+      { "name": "test", "when": ["*.{js,jsx,ts,tsx,mjs,cjs}"], "run": ["npm","test","--silent","--","{tests}"] }
     ],
     "full": [
       { "name": "test", "run": "npm test --silent" }

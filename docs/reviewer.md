@@ -48,6 +48,11 @@ Mark each finding `must-fix` (breaks something real, or will as soon as the expe
 comes) or `should-fix` (worth fixing now, cheap, clearly better). Anything below that is a
 nitpick: leave it out. Fewer, surer findings beat a long list. Ten is a lot.
 
+A branch review uses the full immutable BASE and PIN commit IDs supplied by the coordinator.
+Use those IDs for diffs, callers and the detached usage tree. Record them in CHECKED. When
+blocked, or unable to exercise a required flow, report inconclusive and list the untested
+criteria. Do not infer a pass from missing evidence. Wait for binding before shell or writes.
+
 ## Roles
 
 **code**: your part is a list of files. Read the change with
@@ -95,7 +100,7 @@ nothing after it:
 ```
 STATUS: done | blocked
 PART: <your part, in a few words>
-VERDICT: healthy | fix needed
+VERDICT: healthy | fix needed | inconclusive
 FINDINGS:
 1. must-fix | should-fix: <file:line, or the screen and steps> - <what is wrong> - <when it
    goes wrong> - <the fix, in a line>

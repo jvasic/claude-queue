@@ -30,11 +30,11 @@ test('budget: spreads the spare weekly usage over the nights left, all of it nea
   assert.equal(b([week(49, 100)], 40).level, 'none', 'tonight\'s 9% share already spent')
   assert.equal(b([week(45, 100)], 40).share, 4, 'what is left of it')
   assert.equal(b([week(10, 100), five(85)]).level, 'none', 'the 5-hour window is near the pause')
-  assert.equal(b([]).level, 'normal', 'no reading: a normal night')
+  assert.equal(b([]).level, 'none', 'no reading: no autonomous work')
 })
 
 function quietRepo(config = {}) {
-  const root = makeRepo({ foresight: true, foresight_hours: '', foresight_idle_minutes: 60, max_workers: 4, ...config })
+  const root = makeRepo({ foresight: true, foresight_hours: '', foresight_idle_minutes: 60, foresight_max_percent: 20, max_workers: 4, ...config })
   repos.push(root)
   writeQueue(root, ['[done] Old work', '> branch: queue/old-work'])
   fs.writeFileSync(q(root, '.last-prompt'), new Date(night - 3 * HOUR).toISOString() + '\n')
@@ -93,7 +93,7 @@ test('config: foresight settings', () => {
   const root = makeRepo({})
   repos.push(root)
   const show = cli(['config', 'show'], root).out
-  assert.match(show, /foresight = false/)
+  assert.match(show, /foresight = off/)
   assert.match(show, /foresight_hours = "22:00-07:00"/)
   assert.equal(cli(['config', 'set', 'foresight', 'true'], root).code, 0)
   assert.match(cli(['config', 'show'], root).out, /foresight = true \(experimental\)/)

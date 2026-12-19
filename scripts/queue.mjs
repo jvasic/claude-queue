@@ -4,7 +4,7 @@
 //
 //   queue.mjs root                                  print the main working tree
 //   queue.mjs init [--preset none|python|node|mixed]
-//   queue.mjs lock status|acquire|refresh|release
+//   queue.mjs lock status|acquire|refresh|release|recover [--lease <id>]
 //   queue.mjs limit status|clear                    the usage-limit pause
 //   queue.mjs worktree create --slug <s> [--base <ref>] [--resume]
 //   queue.mjs worktree create --kind review --slug <s> --base <ref>
@@ -18,7 +18,9 @@
 //   queue.mjs hook prompt-submit|session-end|pre-tool-use   (reads the hook's JSON on stdin)
 import { describe, getPath, loadConfig, parseValue, setSetting } from './lib/config.mjs'
 import { check, runFull, waitFull } from './lib/check.mjs'
-import { handle, readStdin } from './lib/hooks.mjs'
+import { merge } from './lib/merge.mjs'
+import { doctor, preview } from './lib/inspect.mjs'
+import { bind, handle, readStdin } from './lib/hooks.mjs'
 import { init } from './lib/init.mjs'
 import { limit } from './lib/limit.mjs'
 import { lock } from './lib/lock.mjs'
@@ -30,14 +32,18 @@ import { create, createReview, link, remove, worktreePath } from './lib/worktree
 const USAGE = `usage: queue.mjs <command>
   root
   init [--preset none|python|node|mixed]
-  lock status|acquire|refresh|release
+  lock status|acquire|refresh|release|recover [--lease <id>]
   limit status|clear
-  worktree create --slug <slug> [--base <ref>] [--resume]
+  worktree create --slug <slug> [--base <ref>] [--resume] [--id <task>]
   worktree create --kind review --slug <slug> --base <ref>
   worktree remove --slug <slug> [--kind task|merge|review] [--discard]
   worktree path|link --slug <slug> [--kind task|merge|review]
   review split --target <ref> [--base <ref>] [--parts <n>]
-  foresight check
+  doctor | preview [branch or task id]
+  bind --id <task> --agent <agent> [--folder <path>] [--no-worktree] [--push]
+  merge plan|start --target <batch> [branches...] [--expect <plan>]
+  merge next|continue|finish|resume|abandon --run <round> [--check <full-run>] [--lease <id>]
+  foresight check|begin|reserve|stop [--items N]
   check --worktree <path> [--tests <a,b>] [--base <ref>]
   check --worktree <path> --full [--wait-minutes <n>]
   check --wait <run id> [--wait-minutes <n>]
@@ -52,14 +58,41 @@ function parseArgs(argv) {
     const a = argv[i]
     if (a.startsWith('--')) {
       const [k, inline] = a.slice(2).split(/=(.*)/s)
-      const flag = ['full', 'test-fallback', 'resume', 'discard'].includes(k)
+      const flag = ['full', 'resume', 'discard', 'include-generated', 'no-worktree', 'push'].includes(k)
+      if (!/^[a-z][a-z-]*$/.test(k) || (flag && inline !== undefined)) throw new QueueError('invalid option ' + a)
+      if (!flag && inline === undefined && argv[i + 1]?.startsWith('--')) throw new QueueError('--' + k + ' needs a value')
       const v = flag ? true : (inline ?? argv[++i])
       if (v === undefined) throw new QueueError(`--${k} needs a value`)
       if (k === 'tests') opts.tests.push(v)
-      else opts[k.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = v
+      else {
+        const name = k.replace(/-([a-z])/g, (_, c) => c.toUpperCase())
+        if (name in opts) throw new QueueError('duplicate or invalid option --' + k)
+        opts[name] = v
+      }
     } else words.push(a)
   }
   return { words, opts }
+}
+
+function validateArgs(cmd, words, opts) {
+  const sub = words[0]
+  const schemas = {
+    root: [0], init: [0, 'preset'], lock: [1, 'session lease'],
+    limit: [1], config: [sub === 'set' ? Infinity : sub === 'get' ? 2 : 1],
+    worktree: [1, 'kind slug ' + (sub === 'create' ? 'base resume id' : sub === 'remove' ? 'discard' : '')],
+    check: [0, opts.wait ? 'wait waitMinutes' : opts.full ? 'full worktree waitMinutes' : 'worktree tests base'],
+    review: [1, 'target base parts includeGenerated'],
+    doctor: [0], preview: [1], bind: [0, 'id agent folder noWorktree push session lease'],
+    merge: [Infinity, 'target session lease run check expect'], foresight: [1, 'session lease items'],
+  }
+  if (!Object.hasOwn(schemas, cmd)) return
+  const [max, names = ''] = schemas[cmd]
+  if (words.length > max && !(cmd === 'worktree' && !opts.slug && words.length === 2)) throw new QueueError('unexpected argument: ' + words[max])
+  for (const key of Object.keys(opts)) {
+    if (key === 'tests' && !opts.tests.length) continue
+    if (!names.split(' ').includes(key)) throw new QueueError('unexpected option: ' + key)
+  }
+  if (opts.waitMinutes !== undefined && !(Number.isFinite(+opts.waitMinutes) && +opts.waitMinutes >= 0)) throw new QueueError('bad wait time')
 }
 
 async function main(argv) {
@@ -78,10 +111,23 @@ async function main(argv) {
     return 0
   }
   const { words, opts } = parseArgs(rest)
+  validateArgs(cmd, words, opts)
   const say = lines => {
     for (const l of [].concat(lines)) console.log(l)
   }
   switch (cmd) {
+    case 'doctor':
+      say(doctor(mainRoot()))
+      return 0
+    case 'preview':
+      say(preview(mainRoot(), words[0]))
+      return 0
+    case 'bind':
+      say(bind(mainRoot(), opts))
+      return 0
+    case 'merge':
+      say(merge(mainRoot(), words, opts))
+      return 0
     case 'root':
       say(mainRoot())
       return 0
@@ -89,7 +135,7 @@ async function main(argv) {
       say(init(mainRoot(), { preset: opts.preset ?? 'none' }))
       return 0
     case 'lock': {
-      const [line, code] = lock(mainRoot(), words[0])
+      const [line, code] = lock(mainRoot(), words[0], process.env, opts)
       say(line)
       return code
     }
@@ -112,25 +158,25 @@ async function main(argv) {
       }
       let r
       if (action === 'create') {
+        if (kind === 'review' && opts.resume) throw new QueueError('review does not support resume')
         if (kind === 'review') r = createReview(root, opts.slug, opts.base)
-        else if (kind !== 'task') throw new QueueError('create is for task and review worktrees; the queue-merge skill makes merge worktrees with git worktree add, then runs worktree link')
-        else r = create(root, opts.slug, { base: opts.base, resume: opts.resume === true })
-      } else if (action === 'remove') r = remove(root, opts.slug, kind, { testFallback: opts.testFallback === true, discard: opts.discard === true })
+        else if (kind !== 'task') throw new QueueError('create is for task and review worktrees; merge start creates private integration worktrees')
+        else r = create(root, opts.slug, { base: opts.base, resume: opts.resume === true, id: opts.id })
+      } else if (action === 'remove') r = remove(root, opts.slug, kind, { discard: opts.discard === true })
       else if (action === 'link') r = link(root, opts.slug, kind)
       else throw new QueueError(`unknown worktree action: ${action} (create, remove, path, link)`)
       say(r.lines)
       return r.code
     }
     case 'foresight': {
-      if (words[0] !== 'check') throw new QueueError('foresight check')
-      const r = foresightCheck(mainRoot())
+      const r = foresightCheck(mainRoot(), { ...opts, action: words[0], items: Number(opts.items) })
       say(r.lines)
       return r.code
     }
     case 'review': {
       if (words[0] !== 'split') throw new QueueError('review split --target <ref> [--base <ref>] [--parts <n>]')
       const parts = opts.parts === undefined ? 1 : Number(opts.parts)
-      const r = split(mainRoot(), { target: opts.target, base: opts.base, parts })
+      const r = split(mainRoot(), { target: opts.target, base: opts.base, parts, includeGenerated: opts.includeGenerated })
       say(r.lines)
       return r.code
     }
@@ -142,12 +188,12 @@ async function main(argv) {
     case 'config': {
       const root = mainRoot()
       if (!words[0] || words[0] === 'show') say(describe(root))
-      else if (words[0] === 'get') say(JSON.stringify(getPath(loadConfig(root), words[1] ?? ''), null, 2) ?? 'undefined')
+      else if (words[0] === 'get') say(words[1]?.split('.')[0] === 'check_env' ? '<masked>' : JSON.stringify(getPath(loadConfig(root), words[1] ?? ''), null, 2) ?? 'undefined')
       else if (words[0] === 'set') {
         if (words.length < 3) throw new QueueError('config set <key> <value>')
         const value = parseValue(words.slice(2).join(' '))
         setSetting(root, words[1], value)
-        say(`SET ${words[1]} = ${JSON.stringify(value)}`)
+        say(`SET ${words[1]} = ${words[1] === 'check_env' ? '<masked>' : JSON.stringify(value)}`)
       } else throw new QueueError(`unknown config action: ${words[0]} (show, get, set)`)
       return 0
     }

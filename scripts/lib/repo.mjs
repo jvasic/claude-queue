@@ -15,7 +15,7 @@ export class QueueError extends Error {}
 export function git(args, cwd) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   if (r.error) throw new QueueError(`could not run git: ${r.error.message}`)
-  return { code: r.status ?? 1, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() }
+  return { code: r.status ?? 1, out: args.includes('-z') ? (r.stdout ?? '') : (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() }
 }
 
 export function gitOk(args, cwd) {
@@ -83,11 +83,11 @@ export function isIgnored(root, rel) {
 }
 
 // Whether the path is inside dir (or is dir), comparing resolved paths, case-insensitively
-// on Windows and macOS.
+// on Windows.
 export function isInside(child, dir) {
-  const fold = s => (process.platform === 'linux' ? s : s.toLowerCase())
+  const fold = s => (process.platform === 'win32' ? s.toLowerCase() : s)
   const rel = path.relative(fold(path.resolve(dir)), fold(path.resolve(child)))
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel))
 }
 
 export function currentBranch(cwd) {
@@ -106,4 +106,69 @@ export function exists(p) {
 
 export function toPosix(p) {
   return p.split(path.sep).join('/')
+}
+
+export function canonical(p) {
+  let dir = path.resolve(p)
+  const tail = []
+  for (;;) {
+    try {
+      fs.lstatSync(dir)
+      break
+    } catch (e) {
+      if (e.code !== 'ENOENT' || path.dirname(dir) === dir) throw e
+      tail.unshift(path.basename(dir))
+      dir = path.dirname(dir)
+    }
+  }
+  return path.join(fs.realpathSync(dir), ...tail)
+}
+
+export function assertLocal(root, p) {
+  const rel = path.relative(root, p)
+  if (!isInside(p, root) || path.relative(canonical(p), path.join(canonical(root), rel)) !== '') {
+    throw new QueueError('unexpected link or path outside repository: ' + p)
+  }
+}
+
+export function commitAt(root, ref) {
+  return gitOk(['rev-parse', '--verify', '--end-of-options', ref + '^{commit}'], root)
+}
+
+export function atomicWrite(file, contents) {
+  const tmp = file + '.' + process.pid + '.' + Date.now() + '.tmp'
+  fs.writeFileSync(tmp, contents, { flag: 'wx' })
+  try {
+    fs.renameSync(tmp, file)
+  } finally {
+    fs.rmSync(tmp, { force: true })
+  }
+}
+
+export function saveJson(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  atomicWrite(file, JSON.stringify(value, null, 2) + '\n')
+}
+
+export function readJson(file, fallback = null) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (e) {
+    if (e.code === 'ENOENT') return fallback
+    throw new QueueError('cannot read ' + file + ': ' + e.message)
+  }
+}
+
+// Serialize short state updates. Never unlink another process's guard on a timeout.
+export function exclusive(file, action) {
+  for (let i = 0; ; i++) {
+    try {
+      fs.writeFileSync(file, String(process.pid), { flag: 'wx' })
+      break
+    } catch (e) {
+      if (e.code !== 'EEXIST' || i >= 100) throw new QueueError('state busy, check owner of ' + file)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+    }
+  }
+  try { return action() } finally { fs.unlinkSync(file) }
 }

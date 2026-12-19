@@ -19,12 +19,15 @@ carry a copy, merges never see it, and no tracked file changes.
 | `.usage` | The pane's last usage reading, for the foresight budget. |
 | `.last-prompt` | When the user last wrote to the coordinator, for foresight. |
 | `context.md` | A master context written with the coordinator, when the user had none elsewhere (`master_context` names it). |
-| `tasks/<slug>.json` | The commit each task started from. Checks measure changes from it. |
+| `tasks/<slug>.json` | The implementation task ID, original branch, and commit each task started from. Checks measure changes from it. |
 | `runs/` | Logs of background full-suite runs. |
 | `git-hooks/` | The commit guard the task worktrees use. |
 | `.running` | The coordinator lock. Never edit. |
 | `.runner-session` | The coordinator's session id, for the SessionEnd hook. Never edit. |
 | `.limit-pause` | Present while the queue is paused for the usage limit: the window, its percent, when it resets. Written by the pane, and emptied or removed when the limit resets (empty means no pause); `queue.mjs limit status` shows it, `limit clear` lifts it. |
+| `.merge.json`, `merges/<round>.json` | Current exclusive integration round and archived results. |
+| `owners/`, `bindings/` | Worktree identity records and per-agent grants tied to an acquisition. |
+| `.heartbeat-<lease>` | The pane's refresh for a single lease. |
 
 ## queue.md
 
@@ -55,14 +58,21 @@ records the result. Edit the file by hand only when no coordinator runs.
   | `> branch: queue/<slug>` | The task's branch. |
   | `> agent: <id>` | The background agent holding the task. |
   | `> question: <text>` / `> answer: <text>` | A worker's question and its answer. An answer the coordinator gave itself ends with `(coordinator)`. |
-  | `> merging: batch/<name>` | A merge agent is applying this branch now. |
+  | `> merging: batch/<name>` | Legacy marker. Reconcile against the saved round before retrying. |
   | `> merged: batch/<name> at <commit>` | Applied to that branch as that commit. A task that depends on it builds on the batch. |
-  | `> free: <what the user allowed>` | The safety hook does not hold this task's worker (a release that pushes, a cleanup in the main tree). |
+  | `> id: Q1`, `> role: worker`, `> slug: name` | Stable task ID, explicit role and slug. Roles are worker, contract, review and scout. |
+  | `> workspace: worktree`, `folder` or `none` | Scope of work. Keep user-approved paths in a folder note. Only a coordinator binding grants access. |
+  | `> accepted: yes` | The user chose to keep this Foresight build. |
+  | `> checks:`, `> open:`, `> wait:`, `> reason:` | Evidence, remaining gaps and reasons for waiting or stopping. |
   | `> worktree:`, `> done:`, `> remains:` | On a `[paused]` task: where its worktree is, what is finished, what is left. |
-  | `> contract: <name> [<task id>]` | A contract's task (`T3`), or, with no task id and no branch, the writer of that contract. |
+  | `> contract: <name> [<task id>]` | A contract's task (`T3`), or, with role contract, the writer of that contract. |
   | `> foresight: <night>` | Foresight work nobody asked for yet, started on that night. Its branch stays unmerged until the user keeps it. |
   | `> review: <target>` / `> slug: <slug>` | A review swarm reviewer of that branch or work, and its slug (its review worktree is `.claude/worktrees/review-<slug>`). Removed when it reports. |
 
+- Keep notes contiguous and unique except for question/answer history. Put a literal
+  `Prompt:` line between notes and task text. Prefix every pasted line with `| `, including
+  horizontal rules. Remove one prefix when assembling the brief. Never paste task text into
+  control fields. Legacy unprefixed text remains readable. Old free notes grant no authority.
 - `Also: <text>` lines in a prompt are work added later to a running task.
 - Images: paste them into the coordinator chat, or drop them in `.claude/queue/images/` and
   name them in the task. Workers read every referenced image before starting.
@@ -75,16 +85,30 @@ Example:
 Batch billing waits for the user to try it locally.
 ---
 [running] Billing page totals
+> id: Q1
+> role: worker
+> slug: billing-page-totals
+> workspace: worktree
 > branch: queue/billing-page-totals
 > agent: a41c9e
-Show totals per month on the billing page.
+Prompt:
+| Show totals per month on the billing page.
 ---
 [question] Export CSV
+> id: Q2
+> role: worker
+> slug: export-csv
+> workspace: worktree
 > branch: queue/export-csv
 > question: All columns or only the visible ones? Recommended: visible ones.
-Add a CSV export to the reports table.
+Prompt:
+| Add a CSV export to the reports table.
 ---
 Fix the date picker on mobile
+> id: Q3
+> role: worker
+> slug: mobile-date-picker
+> workspace: worktree
 ---
 ```
 
@@ -103,7 +127,7 @@ One entry per finished task, newest last:
 
 ## merged.md
 
-One line per applied branch:
+One line per verified branch. The CLI appends the merge round and immutable task ID after the commit. Source branches are retained.
 
 ```
 - 2026-11-23: queue/billing-page-totals -> batch/billing. Original: 1a2b3c4. New commit: 5d6e7f8

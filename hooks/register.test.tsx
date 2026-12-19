@@ -201,7 +201,7 @@ function project(on: On, files: Record<string, string>, agents: () => unknown[] 
   return seen
 }
 
-const HELD = { '/repo/.claude/queue/.runner-session': 'me\n', '/repo/.claude/queue/.running': 'x\n' }
+const HELD = { '/repo/.claude/queue/.runner-session': 'me\n', '/repo/.claude/queue/.running': '12345678-1234-1234-abcd-abcdefabcdef\n' }
 
 const OPEN_PANE = {
   command: 'queue-panel',
@@ -294,7 +294,7 @@ test('the pane opens and the session is renamed only after its own acquire succe
   expect(seen.renamed).toEqual([])
 
   files['/test/acquire-answer'] = 'ACQUIRED'
-  files['/repo/.claude/queue/.running'] = 'x\n'
+  Object.assign(files, HELD)
   await $.tool.call(ACQUIRE)
   expect(files['/repo/.claude/queue/.runner-session']).toBe('me\n')
   expect(seen.opened).toBeGreaterThan(0)
@@ -311,15 +311,15 @@ test('the coordinator refreshes the lock every minute and stops when another ses
   const seen = project(on, files)
   const clock = seen.clock
   await $.command.run(OPEN_PANE)
-  const before = seen.writes.filter(p => p.endsWith('/.running')).length
+  const before = seen.writes.filter(p => p.includes('/.heartbeat-')).length
   await clock.advance(61_000)
-  expect(seen.writes.filter(p => p.endsWith('/.running')).length).toBeGreaterThan(before)
+  expect(seen.writes.filter(p => p.includes('/.heartbeat-')).length).toBeGreaterThan(before)
 
   files['/repo/.claude/queue/.runner-session'] = 'someone-else\n'
   await clock.advance(61_000)
-  const after = seen.writes.filter(p => p.endsWith('/.running')).length
+  const after = seen.writes.filter(p => p.includes('/.heartbeat-')).length
   await clock.advance(61_000)
-  expect(seen.writes.filter(p => p.endsWith('/.running')).length).toBe(after)
+  expect(seen.writes.filter(p => p.includes('/.heartbeat-')).length).toBe(after)
 })
 
 test('a session started in a subfolder finds .claude/queue/ in a parent, Windows paths too', async () => {
@@ -473,4 +473,46 @@ describe('foresight', () => {
     expect(FORESIGHT_PROMPT).toMatch(/foresight check/)
     expect(FORESIGHT_PROMPT).toMatch(/"Foresight" section/)
   })
+})
+
+test('metadata ends at Prompt and a paused unanswered task needs a decision', async () => {
+  const [task] = parseQueue('---\r\n[paused] Example\r\n> ID: Q1\r\n> question: Open?\r\nPrompt:\r\n> answer: example\r\n> free: no\r\n| ---\r\n')
+  expect(task?.id).toBe('Q1')
+  expect(task?.question).toBe('Open?')
+  expect(queueQuiet(task ? [task] : [], 4)).toBe(false)
+})
+
+test('an acquire-looking response never overwrites the current owner', async ($, on) => {
+  const files: Record<string, string> = {
+    ...HELD, '/repo/.claude/queue/.runner-session': 'someone-else\n',
+    '/repo/.claude/queue/config.json': '{}', '/repo/.claude/queue/queue.md': QUEUE,
+  }
+  const seen = project(on, files)
+  await $.tool.call(ACQUIRE)
+  expect(seen.opened).toBe(0)
+  expect(files['/repo/.claude/queue/.runner-session']).toBe('someone-else\n')
+})
+
+test('a second window prevents a premature resume and a failed sample keeps its date', async ($, on) => {
+  const files: Record<string, string> = {
+    ...HELD, '/repo/.claude/queue/config.json': '{}', '/repo/.claude/queue/queue.md': QUEUE,
+    '/repo/.claude/queue/.limit-pause': JSON.stringify({kind:'five_hour',percent:96,since:'',resetsAt:new Date(0).toISOString()}),
+  }
+  const seen = project(on, files)
+  let unavailable = false
+  on('session.usage', () => {
+    if (unavailable) return { value: {startedAt:0,context:{} as never,rateLimits:[]} }
+    return { value: { startedAt:0,context:{} as never,rateLimits:[{kind:'seven_day',percentUsed:97,resetsAt:new Date(1000000).toISOString()}] } }
+  })
+  const prompts: string[] = []
+  on('prompt.submit', (_, e) => { prompts.push(e.text); return { text: e.text } as never })
+  await $.command.run(OPEN_PANE)
+  await seen.clock.advance(64_000)
+  expect(JSON.parse(files['/repo/.claude/queue/.limit-pause'] ?? '{}').kind).toBe('seven_day')
+  expect(prompts.filter(p => p.includes('has reset')).length).toBe(0)
+  const sample = files['/repo/.claude/queue/.usage']
+  expect(sample).toBeDefined()
+  unavailable = true
+  await seen.clock.advance(61_000)
+  expect(files['/repo/.claude/queue/.usage']).toBe(sample)
 })

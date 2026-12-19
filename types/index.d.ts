@@ -1,4 +1,8 @@
 export type QueueTask = {
+  id?: string
+  reason?: string
+  foresight?: string
+  accepted?: boolean
   title: string
   tag: string
   branch?: string

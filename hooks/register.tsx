@@ -49,6 +49,8 @@ let switching = false
 
 // The last usage reading, written to .usage with each lock refresh.
 let lastLimits: readonly SessionRateLimit[] = []
+let sampledAt = 0
+let activeLease = ''
 
 // Foresight settings from config.json, reread each refresh.
 let foresightOn = false
@@ -58,7 +60,7 @@ const NUDGE_EVERY_MS = 30 * 60_000
 let lastNudge = 0
 
 // ListAgents is asked every SESSION_EVERY refreshes, not every refresh.
-const SESSION_EVERY = 5
+const SESSION_EVERY = 20
 let ticks = 0
 let timer: Timer | undefined
 
@@ -99,17 +101,22 @@ export function parseQueue(text: string): QueueTask[] {
     const m = /^\[([a-z ]+)\]\s*(.*)$/i.exec(head)
     const task: QueueTask = { title: m?.[2] ?? head, tag: m?.[1]?.toLowerCase() ?? '' }
     let openQuestion: string | undefined
-    for (const line of lines) {
-      const note = /^>\s*([a-z]+):\s*(.*)$/i.exec(line)
-      if (!note) continue
-      const [, key, value] = note
-      if (key === 'branch') task.branch = value
-      if (key === 'agent') task.agent = value
-      if (key === 'merged') task.merged = value
+    for (const line of lines.slice(lines.indexOf(head) + 1)) {
+      const note = /^>\s*([a-z-]+):\s*(.*)$/i.exec(line)
+      if (!note) break
+      const key = note[1]?.toLowerCase()
+      const value = note[2]?.trim()
+      if (key === 'id') task.id ??= value
+      if (key === 'reason' || key === 'wait') task.reason ??= value
+      if (key === 'foresight') task.foresight ??= value
+      if (key === 'accepted') task.accepted = value === 'yes'
+      if (key === 'branch') task.branch ??= value
+      if (key === 'agent') task.agent ??= value
+      if (key === 'merged') task.merged ??= value
       if (key === 'question') openQuestion = value
       if (key === 'answer') openQuestion = undefined
     }
-    if (task.tag === 'question') task.question = openQuestion
+    if (openQuestion) task.question = openQuestion
     // The [notes] block is the coordinator's own notes, never a task: not listed, not counted.
     if (task.tag !== 'notes') found.push(task)
   }
@@ -179,7 +186,7 @@ export function inHours(spec: string, t: Date): boolean {
 
 // The queue is quiet: none of the user's tasks waits and at most half the slots are busy.
 export function queueQuiet(list: readonly QueueTask[], max: number): boolean {
-  if (list.some(t => t.tag === '')) return false
+  if (list.some(t => t.tag === '' || t.question)) return false
   return list.filter(t => t.tag === 'running').length <= max / 2
 }
 
@@ -242,7 +249,9 @@ async function queueFile($: EngineInterface, name: string): Promise<string> {
 async function holdsLock($: EngineInterface): Promise<boolean> {
   try {
     const marker = (await $.fs.read(await queueFile($, '.runner-session'))).trim()
-    return marker !== '' && marker === (await $.session.id()) && (await $.fs.exists(await queueFile($, '.running')))
+    const lease = (await $.fs.read(await queueFile($, '.running'))).trim()
+    return marker !== '' && marker === (await $.session.id()) && /^[0-9a-f-]{36}$/.test(lease) &&
+      (!activeLease || activeLease === lease)
   } catch {
     return false
   }
@@ -250,6 +259,12 @@ async function holdsLock($: EngineInterface): Promise<boolean> {
 
 async function refresh($: EngineInterface): Promise<void> {
   if ((await $.state.get(isActive)).value !== true) return
+  if (!(await holdsLock($))) {
+    deactivate()
+    await $.state.set(isActive, false)
+    await $.state.set(queueError, 'Coordinator ownership changed. Read only.')
+    return
+  }
   const queuePath = await queueFile($, 'queue.md')
   try {
     const text = await $.fs.read(queuePath)
@@ -267,33 +282,42 @@ async function refresh($: EngineInterface): Promise<void> {
     const cfg = JSON.parse(await $.fs.read(await queueFile($, 'config.json'))) as {
       max_workers?: number
       usage_pause_percent?: number
-      foresight?: boolean
+      foresight?: boolean | string
       foresight_hours?: string
       foresight_idle_minutes?: number
     }
     if (typeof cfg.max_workers === 'number') await $.state.set(maxWorkers, cfg.max_workers)
     pauseAt = typeof cfg.usage_pause_percent === 'number' ? cfg.usage_pause_percent : DEFAULT_PAUSE_AT
-    foresightOn = cfg.foresight === true
+    foresightOn = cfg.foresight === true || cfg.foresight === 'suggest' || cfg.foresight === 'build'
     foresightHours = typeof cfg.foresight_hours === 'string' ? cfg.foresight_hours : '22:00-07:00'
     foresightIdleMinutes = typeof cfg.foresight_idle_minutes === 'number' ? cfg.foresight_idle_minutes : 60
   } catch {
-    // Keep the last value.
+    foresightOn = false
   }
   const t = await $.clock.now()
   const agents = await $.agent.list()
   const seen: Record<string, number> = { ...((await $.state.get(firstSeen)).value ?? {}) }
-  for (const a of agents) if (seen[a.id] === undefined) seen[a.id] = t
+  const live = new Set(agents.filter(a => !ENDED.includes(a.status)).map(a => a.id))
+  for (const id of Object.keys(seen)) if (!live.has(id)) delete seen[id]
+  const tools = { ...((await $.state.get(lastTool)).value ?? {}) }
+  const expired = Object.keys(tools).filter(id => !live.has(id))
+  if (expired.length) {
+    for (const id of expired) delete tools[id]
+    await $.state.set(lastTool, tools)
+  }
+  for (const a of agents) if (live.has(a.id) && seen[a.id] === undefined) seen[a.id] = t
   await $.state.set(firstSeen, seen)
   await $.state.set(now, t)
   try {
     lastLimits = (await $.session.usage()).rateLimits
+    if (lastLimits.length) sampledAt = t
     await checkUsage($, lastLimits)
   } catch {
     // No reading this time: the next refresh or measurement tries again.
   }
   if (ticks % LOCK_EVERY === 0) {
     await refreshLock($)
-    await writeUsage($, t)
+    if (sampledAt === t) await writeUsage($, t)
     await nudgeForesight($, t)
   }
   if (ticks++ % SESSION_EVERY === 0) await refreshSessions($, agents)
@@ -316,8 +340,15 @@ async function checkUsage($: EngineInterface, limits: readonly SessionRateLimit[
   switching = true
   try {
     const t = await $.clock.now()
+    if (!(await holdsLock($)) || !limits.length) return
     const current = await readPause($)
     if (current !== null) {
+      const pending = overLimit(limits, pauseAt, t)
+      if (pending && resumeDue(current, t)) {
+        await $.fs.write(await queueFile($, '.limit-pause'), JSON.stringify(pending) + '\n')
+        await $.state.set(limitPause, pending)
+        return
+      }
       if (resumeDue(current, t)) {
         // Resume only once the pause is cleared (an empty file reads as none): a pause left
         // behind would resume the queue again at every refresh.
@@ -356,7 +387,7 @@ async function checkUsage($: EngineInterface, limits: readonly SessionRateLimit[
 }
 
 async function writeUsage($: EngineInterface, t: number): Promise<void> {
-  if ((await $.state.get(isActive)).value !== true || lastLimits.length === 0) return
+  if ((await $.state.get(isActive)).value !== true || lastLimits.length === 0 || !t) return
   try {
     await $.fs.write(await queueFile($, '.usage'), JSON.stringify({ at: new Date(t).toISOString(), rateLimits: lastLimits }) + '\n')
   } catch {
@@ -369,7 +400,7 @@ async function writeUsage($: EngineInterface, t: number): Promise<void> {
 async function lastPromptAt($: EngineInterface, fallback: number): Promise<number> {
   try {
     const t = Date.parse((await $.fs.read(await queueFile($, '.last-prompt'))).trim())
-    return Number.isNaN(t) ? fallback : t
+    return Number.isNaN(t) ? fallback : Math.max(t, fallback)
   } catch {
     return fallback
   }
@@ -385,7 +416,7 @@ async function nudgeForesight($: EngineInterface, t: number): Promise<void> {
   if (t - (await lastPromptAt($, activeSince)) < foresightIdleMinutes * 60_000) return
   const list = (await $.state.get(tasks)).value ?? []
   const max = (await $.state.get(maxWorkers)).value ?? 4
-  if (!queueQuiet(list, max)) return
+  if (!queueQuiet(list, max) || (await $.state.get(queueError)).value || !sampledAt || t - sampledAt > 600000) return
   lastNudge = t
   // Waits for the coordinator to be idle, so it never cuts into a turn.
   void $.prompt.submit({ text: FORESIGHT_PROMPT }).catch(() => {})
@@ -399,7 +430,7 @@ async function refreshLock($: EngineInterface): Promise<void> {
     await $.state.set(isActive, false)
     return
   }
-  await $.fs.write(await queueFile($, '.running'), new Date(await $.clock.now()).toISOString() + '\n')
+  await $.fs.write(await queueFile($, '.heartbeat-' + activeLease), new Date(await $.clock.now()).toISOString() + '\n')
 }
 
 // Other sessions, from the ListAgents tool: every row except this session's own agents,
@@ -477,9 +508,14 @@ async function recordTool($: EngineInterface, agentId: string, text: string): Pr
 function deactivate(): void {
   timer?.cancel()
   timer = undefined
+  activeLease = ''
+  sampledAt = 0
+  lastLimits = []
 }
 
 async function activate($: EngineInterface): Promise<void> {
+  if (!(await holdsLock($))) return
+  activeLease = (await $.fs.read(await queueFile($, '.running'))).trim()
   await $.state.set(isActive, true)
   ticks = 0
   activeSince = await $.clock.now()
@@ -489,13 +525,9 @@ async function activate($: EngineInterface): Promise<void> {
   void $.ui.open({ id: PANE, title: 'Queue', rows: askedRows })
 }
 
-// This session's own `lock acquire` succeeded: it is the coordinator. The marker is written
-// here too, for builds that do not pass CLAUDE_CODE_SESSION_ID to commands.
+// Command text alone never grants ownership. The CLI creates both files.
 async function becameCoordinator($: EngineInterface): Promise<void> {
-  const marker = await queueFile($, '.runner-session')
-  const id = await $.session.id()
-  const current = await $.fs.read(marker).catch(() => '')
-  if (current.trim() !== id) await $.fs.write(marker, id + '\n')
+  if (!(await holdsLock($))) return
   await activate($)
   // Renamed once the tool call has finished, not from inside it.
   $.clock.after(1000, () => void rename($).catch(() => {}))
@@ -607,8 +639,10 @@ export const register: Register = on => {
     const count = (tag: string): number => list.filter(x => x.tag === tag).length
     const untagged = list.filter(x => x.tag === '')
     // Paused tasks resume first, so they head the Next list.
-    const waiting = [...list.filter(x => x.tag === 'paused'), ...untagged]
-    const questions = list.filter(x => x.tag === 'question')
+    const waiting = [...list.filter(x => x.tag === 'paused'), ...untagged].filter(x => !x.question)
+    const questions = list.filter(x => x.question || ['question','failed','blocked'].includes(x.tag))
+    const ready = list.filter(x => x.tag === 'done' && !x.merged && x.branch && !x.question)
+    const merges = workers.filter(w => w.description?.startsWith('merge into ')).length
     const merged = list.filter(x => x.tag === 'done' && x.merged !== undefined).length
     const unmerged = list.filter(x => x.tag === 'done' && x.merged === undefined).length
     const parts: [number, string][] = [
@@ -629,7 +663,7 @@ export const register: Register = on => {
     // Columns side by side when the pane is wide enough: workers, then questions and next
     // tasks, then sessions. Narrow panes stack them.
     const body = Math.max(30, e.props.bodyColumns)
-    const hasTasks = questions.length > 0 || waiting.length > 0
+    const hasTasks = questions.length > 0 || waiting.length > 0 || ready.length > 0
     const columns = native ? 1 : Math.min(hasTasks ? 3 : 2, body >= 150 ? 3 : body >= 100 ? 2 : 1)
     const colWidth = Math.floor(body / columns) - 2
     const boxWidth = native ? undefined : colWidth
@@ -647,7 +681,8 @@ export const register: Register = on => {
       const indent = '  '.repeat(depth)
       const task = byAgent.get(a.id) ?? (a.name ? byAgent.get(a.name) : undefined)
       const title = task?.title ?? a.description
-      const tool = tools[a.id]?.text ?? ''
+      const event = tools[a.id]
+      const tool = event ? event.text + (t - event.at >= 60000 ? ' · ' + minutes(t - event.at) + ' ago' : '') : ''
       const ageText = age(a)
       const room = colWidth - indent.length - 2 - ageText.length - 1
       const rows: JSX.Element[] = [
@@ -668,7 +703,8 @@ export const register: Register = on => {
     const workerColumn = (
       <Box flexDirection="column" width={boxWidth}>
         <Text>
-          <Text bold>Workers {workers.length}/{cap}</Text>
+          <Text bold>Workers {workers.length - merges}/{cap}</Text>
+          {merges > 0 && <Text dimColor> + {merges} merge</Text>}
           {subagents > 0 && <Text dimColor> + {subagents} {subagents === 1 ? 'subagent' : 'subagents'}</Text>}
         </Text>
         {workers.length === 0 && <Text dimColor>  none running</Text>}
@@ -678,16 +714,20 @@ export const register: Register = on => {
 
     const tasksColumn = (
       <Box flexDirection="column" width={boxWidth}>
-        {questions.length > 0 && <Text bold>Questions</Text>}
+        {questions.length > 0 && <Text bold>Needs you</Text>}
         {questions.map(q => (
           <Text wrap="truncate-end">
             <Text color="warning">? </Text>
-            {cut(`${q.title}: ${q.question ?? ''}`, colWidth - 2)}
+            {cut(`${q.id ?? ''} ${q.title}: ${q.question ?? q.reason ?? q.tag}`, colWidth - 2)}
           </Text>
         ))}
-        {waiting.length > 0 && <Text bold>Next</Text>}
+        {ready.length > 0 && <Text bold>Ready to try · /queue-preview</Text>}
+        {ready.slice(0, 3).map(q => (
+          <Text wrap="truncate-end">{cut((q.foresight && !q.accepted ? 'Idea · ' : '') + q.title, colWidth)}</Text>
+        ))}
+        {waiting.length > 0 && <Text bold>Waiting</Text>}
         {waiting.slice(0, 5).map(w => (
-          <Text dimColor wrap="truncate-end">  {cut(w.title, colWidth - 2)}</Text>
+          <Text dimColor wrap="truncate-end">  {cut(w.title + (w.reason ? ' · ' + w.reason : ''), colWidth - 2)}</Text>
         ))}
         {waiting.length > 5 && <Text dimColor>  and {waiting.length - 5} more</Text>}
       </Box>
@@ -709,6 +749,7 @@ export const register: Register = on => {
     const workerRows = workers.flatMap(w => agentRows(w, 0)).length || 1
     const tasksRows =
       (questions.length > 0 ? 1 + questions.length : 0) +
+      (ready.length > 0 ? 1 + Math.min(ready.length, 3) : 0) +
       (waiting.length > 0 ? 1 + Math.min(5, waiting.length) + (waiting.length > 5 ? 1 : 0) : 0)
     const sessionRows = 1 + Math.max(1, peers.length)
     const tallest =
@@ -754,8 +795,8 @@ export const register: Register = on => {
         )}
         {columns === 1 && (
           <Box flexDirection="column">
-            {workerColumn}
             {hasTasks && tasksColumn}
+            {workerColumn}
             {sessionsColumn}
           </Box>
         )}

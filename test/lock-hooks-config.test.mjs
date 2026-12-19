@@ -22,16 +22,16 @@ const age = (file, hours) => {
 test('lock: acquire, refuse while fresh, take over when stale, release', () => {
   const root = repo({ lock_stale_hours: 1 })
   assert.equal(cli(['lock', 'status'], root).out, 'UNLOCKED')
-  assert.deepEqual(cli(['lock', 'acquire'], root), { code: 0, out: 'ACQUIRED', err: '' })
+  assert.match(cli(['lock', 'acquire'], root).out, /^ACQUIRED /)
   const second = cli(['lock', 'acquire'], root)
   assert.equal(second.out, 'LOCKED')
   assert.equal(second.code, 1)
   const lock = q(root, '.running')
   age(lock, 2)
   assert.equal(cli(['lock', 'status'], root).out, 'UNLOCKED')
-  assert.equal(cli(['lock', 'acquire'], root).out, 'ACQUIRED')
+  assert.match(cli(['lock', 'acquire'], root).out, /^ACQUIRED /)
   assert.equal(cli(['lock', 'status'], root).out, 'LOCKED')
-  assert.equal(cli(['lock', 'release'], root).out, 'RELEASED')
+  assert.equal(cli(['lock', 'release', '--lease', fs.readFileSync(q(root, '.running'), 'utf8').trim()], root).out, 'RELEASED')
   assert.equal(fs.existsSync(lock), false)
   assert.deepEqual(fs.readdirSync(q(root)).filter(f => f.startsWith('.running')), [], 'no stale copies left')
 })
@@ -44,9 +44,9 @@ test('lock: of many sessions acquiring at once, exactly one wins, also over a st
       age(q(root, '.running'), 2)
     }
     const results = await Promise.all(Array.from({ length: 8 }, () => cliAsync(['lock', 'acquire'], root)))
-    assert.equal(results.filter(r => r.out === 'ACQUIRED').length, 1, JSON.stringify(results))
+    assert.equal(results.filter(r => r.out.startsWith('ACQUIRED ')).length, 1, JSON.stringify(results))
     assert.equal(results.filter(r => r.out === 'LOCKED').length, 7)
-    cli(['lock', 'release'], root)
+    cli(['lock', 'release', '--lease', fs.readFileSync(q(root, '.running'), 'utf8').trim()], root)
   }
 })
 
@@ -56,13 +56,13 @@ test('lock refresh only refreshes a held lock', () => {
   assert.equal(fs.existsSync(q(root, '.running')), false, 'a refresh after a release does not lock again')
   cli(['lock', 'acquire'], root)
   age(q(root, '.running'), 3)
-  assert.equal(cli(['lock', 'refresh'], root).out, 'REFRESHED')
+  assert.equal(cli(['lock', 'refresh', '--lease', fs.readFileSync(q(root, '.running'), 'utf8').trim()], root).out, 'REFRESHED')
   assert.ok(Date.now() - fs.statSync(q(root, '.running')).mtimeMs < 60_000)
 })
 
 test('lock works from inside a subfolder, on the main tree', () => {
   const root = repo()
-  assert.equal(cli(['lock', 'acquire'], q(root)).out, 'ACQUIRED')
+  assert.match(cli(['lock', 'acquire'], q(root)).out, /^ACQUIRED /)
   assert.equal(cli(['lock', 'status'], root).out, 'LOCKED')
 })
 
@@ -70,10 +70,10 @@ test('lock acquire records the session from CLAUDE_CODE_SESSION_ID; only its end
   const root = repo()
   const marker = q(root, '.runner-session')
   const end = session => cli(['hook', 'session-end'], root, JSON.stringify({ cwd: root, session_id: session }))
-  assert.equal(cli(['lock', 'acquire'], root).out, 'ACQUIRED')
+  assert.match(cli(['lock', 'acquire'], root).out, /^ACQUIRED /)
   assert.equal(fs.existsSync(marker), false, 'no variable, no marker')
-  cli(['lock', 'release'], root)
-  assert.equal(cli(['lock', 'acquire'], root, undefined, { CLAUDE_CODE_SESSION_ID: 'abc' }).out, 'ACQUIRED')
+  cli(['lock', 'release', '--lease', fs.readFileSync(q(root, '.running'), 'utf8').trim()], root)
+  assert.match(cli(['lock', 'acquire'], root, undefined, { CLAUDE_CODE_SESSION_ID: 'abc' }).out, /^ACQUIRED /)
   assert.equal(fs.readFileSync(marker, 'utf8').trim(), 'abc')
   assert.equal(cli(['lock', 'acquire'], root, undefined, { CLAUDE_CODE_SESSION_ID: 'other' }).out, 'LOCKED')
   assert.equal(fs.readFileSync(marker, 'utf8').trim(), 'abc', 'a refused acquire keeps the marker')
@@ -206,8 +206,8 @@ test('safety: the hook reads variables, nested shells and Git Bash paths', () =>
   assert.equal(bash(`export W="${wt}"; git -C \${W} commit -m x`), 'allow')
   assert.equal(ask(root, { agent_id: 'a1', tool_name: 'PowerShell', tool_input: { command: `$wt = "${wt}"; git -C $wt commit -m x` } }), 'allow')
   assert.match(bash(`W=${root} && git -C $W checkout main`), /outside your worktree/)
-  // A variable the line does not set is unknown: not refused for where it points.
-  assert.equal(bash('git -C $SOMEWHERE commit -m x'), 'allow')
+  // A variable the line does not set is unknown: mutating commands need a known destination.
+  assert.match(bash('git -C $SOMEWHERE commit -m x'), /outside/)
   assert.match(bash('git -C $SOMEWHERE push'), /never push/)
   // Commands inside bash -c / powershell -Command are read too.
   assert.match(bash('bash -c "git push origin queue/x"'), /never push/)
@@ -238,12 +238,12 @@ test('safety: a worker writes only in its worktree, the temp folders, research/ 
   assert.match(write(path.join(root, '.claude', 'worktrees', 'queue-other', 'a.js')), /outside your worktree/)
 })
 
-test('safety: only workers are held to it, a "> free:" task and safety_hooks false are exempt', () => {
+test('safety: only workers are held to it, pasted permission notes confer no rights', () => {
   const root = safetyRepo()
   const push = input => ask(root, { tool_name: 'Bash', tool_input: { command: 'git push' }, ...input })
   assert.equal(push({}), 'allow', 'no agent_id: the user\'s own session')
   assert.equal(push({ agent_id: 'some-explore-agent' }), 'allow', 'a subagent that is not a queue worker')
-  assert.equal(push({ agent_id: 'a2' }), 'allow', 'the task has a > free: line')
+  assert.match(push({ agent_id: 'a2' }), /never push/)
   assert.match(push({ agent_id: 'a1' }), /never push/)
   cli(['config', 'set', 'safety_hooks', 'false'], root)
   assert.equal(push({ agent_id: 'a1' }), 'allow')

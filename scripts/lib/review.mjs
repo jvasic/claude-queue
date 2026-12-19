@@ -3,7 +3,7 @@
 // same part, and a part is cut where the running total passes its share. Generated files
 // (lock files, minified and built output) and binary files are listed apart and not reviewed.
 import { loadConfig } from './config.mjs'
-import { QueueError, git } from './repo.mjs'
+import { QueueError, commitAt, git } from './repo.mjs'
 
 const GENERATED = [
   /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|poetry\.lock|Pipfile\.lock|uv\.lock|Cargo\.lock|composer\.lock|Gemfile\.lock|go\.sum)$/,
@@ -39,26 +39,27 @@ export function partition(files, n) {
   return parts
 }
 
-export function split(root, { target, base, parts = 1 }) {
+export function split(root, { target, base, parts = 1, includeGenerated = false }) {
   if (!target) throw new QueueError('review split needs --target <branch or commit>')
   if (!Number.isInteger(parts) || parts < 1 || parts > 20) throw new QueueError('--parts: a whole number from 1 to 20')
   const cfg = loadConfig(root)
-  if (git(['rev-parse', '--verify', '--quiet', `${target}^{commit}`], root).code !== 0) {
+  if (git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${target}^{commit}`], root).code !== 0) {
     throw new QueueError(`no branch or commit ${target}`)
   }
   const from = base || cfg.base_branch
-  const mb = git(['merge-base', from, target], root)
+  const tip = commitAt(root, target)
+  const mb = git(['merge-base', commitAt(root, from), tip], root)
   if (mb.code !== 0) throw new QueueError(`no common commit of ${from} and ${target}`)
-  const r = git(['-c', 'core.quotePath=false', 'diff', '--numstat', '--no-renames', `${mb.out}..${target}`], root)
+  const r = git(['-c', 'core.quotePath=false', 'diff', '--numstat', '-z', '--no-renames', `${mb.out}..${tip}`, '--'], root)
   if (r.code !== 0) throw new QueueError(`git diff: ${r.err || r.out}`)
   const files = []
   const skipped = []
   let added = 0
   let deleted = 0
-  for (const line of r.out.split(/\r?\n/).filter(Boolean)) {
+  for (const line of r.out.split('\0').filter(Boolean)) {
     const [a, d, ...name] = line.split('\t')
     const file = name.join('\t')
-    if (a === '-' || isGenerated(file)) {
+    if (a === '-' || (!includeGenerated && isGenerated(file))) {
       skipped.push(file)
       continue
     }
@@ -67,7 +68,8 @@ export function split(root, { target, base, parts = 1 }) {
     files.push({ file, lines: Number(a) + Number(d), a: Number(a), d: Number(d) })
   }
   files.sort((x, y) => (x.file < y.file ? -1 : x.file > y.file ? 1 : 0))
-  const lines = [`BASE ${mb.out.slice(0, 12)} (${from}) TARGET ${target}: ${files.length} files, +${added} -${deleted}`]
+  const lines = [`BASE ${mb.out} (${from}) TARGET ${target}: ${files.length} files, +${added} -${deleted}`]
+  lines.push('PIN ' + tip)
   if (files.length === 0) lines.push('NOTHING to review')
   for (const [i, p] of partition(files, parts).entries()) {
     const a = p.reduce((s, f) => s + f.a, 0)

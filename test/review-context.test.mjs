@@ -110,7 +110,7 @@ test('safety: a reviewer writes only in its review worktree, a contract writer i
 test('config: master_context, models.contract and models.review', () => {
   const root = repo({})
   const show = cli(['config', 'show'], root).out
-  assert.match(show, /master_context = \(not set: the coordinator asks at start\)/)
+  assert.match(show, /master_context = \(not set: the coordinator asks after the first task\)/)
   assert.match(show, /models\.contract = "opus"/)
   assert.match(show, /models\.review = "haiku"/)
   assert.equal(cli(['config', 'set', 'master_context', 'none'], root).code, 0)

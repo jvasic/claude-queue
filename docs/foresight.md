@@ -1,10 +1,42 @@
 # Foresight
 
-Experimental, off by default (`foresight` in `/queue-options`). When the queue is on but
-quiet, in the foresight hours, with the user away, no contract running, slots free and the
-machine idle, the coordinator does the next thing the user would most likely want, before
-they ask for it. The aim is that the user comes back and finds something they are genuinely
-glad to have: done well, useful now, and easy to take or leave.
+Set `foresight` through /queue-options to off (default), suggest or build. Old false and true
+settings mean off and build. Auto-start needs a running coordinator pane and valid usage data.
+A suggestion is analysis only. A build stays local until the user chooses to keep it.
+
+## Round procedure
+
+1. On a pane nudge, run `Q foresight check`. WAIT ends this attempt. If READY with enough time,
+   run `Q foresight begin --lease <lease>`. Proceed only on READY. It spends a round even if
+   the scout finds nothing. No concurrent scouts or rounds. Recheck after each completed round.
+2. Register a task-queue:queue-worker scout using the coordinator registration procedure with
+   role scout, workspace none and a foresight note. Send the brief below plus relevant goals,
+   permitted areas and remaining budget. Remove the scout entry after handback. If there is
+   nothing useful, or work repeatedly fails, run `Q foresight stop --lease <lease>` for tonight.
+3. In **suggest** mode write just the best idea, evidence, estimated scope and benefit to the
+   morning note. Record it in ideas.md. No implementation, branch, changes outside those
+   notes or further agents. One idea is counted when the round starts.
+4. In **build** mode choose the smallest useful non-overlapping set the budget allows.
+   Recheck the user is still away and run `Q foresight reserve --items <N> --lease <lease>`
+   once. A WAIT, changed user activity or failed reservation stops dispatch. One reservation
+   per round. Count all items, including failed attempts. Queue each with a unique ID,
+   role worker, workspace worktree, `> foresight: <night>` and a slug beginning foresight-.
+   Register each worker as usual. Include the allowed project folders and the requirement
+   to save a short try-it note in research/<slug>/. No folder or push exceptions.
+   Require every changed path to stay under foresight_areas when configured, including shell
+   and generated changes. Inspect the diff against the recorded base. Never publish or merge.
+   Review the pinned tip if budget permits. Report any outstanding findings to the user.
+5. The defaults are one round, one item, and 3 percentage points of observed weekly account
+   usage per night. Set foresight_max_rounds, foresight_max_items, foresight_max_percent
+   and foresight_areas (relative project folders, empty for the project) through /queue-options.
+   The account delta includes other sessions. The cap gates new starts. In-flight work can
+   consume more. Missing, stale or expired data stops starts. Limits apply to suggestions too.
+6. Record successes and failures in the morning note and ideas.md. Stop starting new work as
+   soon as the user returns. Summarize requested work first, then decisions, then optional
+   suggestions with screenshots and exact branches. Offer keep, defer and dismiss. Only add
+   `> accepted: yes` on explicit acceptance. Keeping a suggestion queues it as ordinary work.
+   Never delete a rejected branch automatically. Do not repeat a dismissed idea without a
+   new reason.
 
 ## What makes a good foresight item
 
@@ -37,7 +69,7 @@ Foresight work is held tighter than the user's own tasks, because nobody asked f
 
 - It is built on its own branch (`<branch_prefix>foresight-<slug>`) and stays there. It is
   never merged into a batch the user has, never pushed, never deployed.
-- No `> free:` line: the safety hook holds it like any worker.
+- No scope exceptions: the safety hook holds it like any worker.
 - Nothing outside the repo: no messages, issues, emails or posts, no paid services or new
   accounts, no changes to shared databases or services, nothing deleted.
 - It never starts the user's `[held]` or waiting tasks: those are the user's to start.
@@ -92,7 +124,7 @@ that is going badly instead of pushing on.
 
 ```
 # Foresight, night of <date>
-Budget: <level>, <percent spent> of the weekly usage.
+Budget: <level>, <observed account delta> percentage points of weekly usage.
 
 ## <title> (<kind>)
 Why: <the signal, in a line or two>

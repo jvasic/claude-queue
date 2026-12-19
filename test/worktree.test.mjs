@@ -132,17 +132,16 @@ test('the commit guard refuses .env files and linked files, and runs the repo\'s
   assert.equal(gitTry(['config', '--get', 'core.hooksPath'], root).out, '')
 })
 
-test('the fallback delete (git skipped) removes the folder without reaching through links', () => {
+test('no CLI switch can force a fallback filesystem deletion', () => {
   const root = setup()
   cli(['worktree', 'create', '--slug', 'fallback'], root)
   const wt = wtOf(root, 'fallback')
   fs.writeFileSync(path.join(wt, 'readonly.txt'), 'x')
   fs.chmodSync(path.join(wt, 'readonly.txt'), 0o444)
   const rm = cli(['worktree', 'remove', '--slug', 'fallback', '--test-fallback', '--discard'], root)
-  assert.equal(rm.code, 0, rm.out)
-  assert.match(rm.out, /deleted /)
-  assert.equal(fs.existsSync(wt), false)
-  assert.ok(!sh(['worktree', 'list'], root).includes('queue-fallback'), 'git forgot the worktree')
+  assert.equal(rm.code, 1, rm.out)
+  assert.ok(fs.existsSync(wt))
+  fs.chmodSync(path.join(wt, 'readonly.txt'), 0o644)
   mainIntact(root)
 })
 
@@ -189,17 +188,16 @@ test('bad slugs and bad link entries are refused', () => {
   assert.match(r.out, /must be a path inside the repo/)
 })
 
-test('merge worktrees: create is refused, link and remove work on one made with git', () => {
+test('merge worktrees made outside the queue cannot be adopted or removed', () => {
   const root = setup()
   assert.equal(cli(['worktree', 'create', '--slug', 'batch-x', '--kind', 'merge'], root).code, 1)
   const wt = path.join(root, '.claude', 'worktrees', 'merge-batch-x')
   sh(['worktree', 'add', '-q', '-b', 'batch/x', wt, 'main'], root)
-  assert.equal(cli(['worktree', 'link', '--slug', 'batch-x', '--kind', 'merge'], root).code, 0)
-  assert.ok(isLink(path.join(wt, '.venv')))
+  assert.equal(cli(['worktree', 'link', '--slug', 'batch-x', '--kind', 'merge'], root).code, 1)
   const rm = cli(['worktree', 'remove', '--slug', 'batch-x', '--kind', 'merge'], root)
-  assert.equal(rm.code, 0, rm.out)
-  assert.match(rm.out, /target branch kept/)
-  assert.equal(sh(['branch', '--list', 'batch/x'], root), 'batch/x')
+  assert.equal(rm.code, 1, rm.out)
+  assert.ok(fs.existsSync(wt))
+  assert.equal(sh(['branch', '--list', '--format=%(refname:short)', 'batch/x'], root), 'batch/x')
   mainIntact(root)
 })
 
@@ -208,7 +206,7 @@ test('called from inside a task worktree, commands still use the main tree', () 
   cli(['worktree', 'create', '--slug', 'inside'], root)
   const wt = wtOf(root, 'inside')
   assert.equal(cli(['root'], wt).out, root)
-  assert.equal(cli(['lock', 'acquire'], wt, undefined, { CLAUDE_CODE_SESSION_ID: 'w1' }).out, 'ACQUIRED')
+  assert.match(cli(['lock', 'acquire'], wt, undefined, { CLAUDE_CODE_SESSION_ID: 'w1' }).out, /^ACQUIRED /)
   assert.ok(fs.existsSync(q(root, '.running')))
   // The hooks find the main tree without git, through the worktree's .git file.
   cli(['hook', 'session-end'], root, JSON.stringify({ cwd: path.join(wt, 'web'), session_id: 'w1' }))

@@ -38,6 +38,8 @@ of those files yourself either.
    (`package.json` scripts, `pyproject.toml`, `Makefile`, the CI workflow, `CLAUDE.md`,
    `AGENTS.md`) and edit `.claude/queue/config.json` with the Edit tool (never with a shell
    script or heredoc) so that:
+   - Prefer run arrays such as `["node", "--test", "{tests}"]`, one placeholder per argument.
+     Shell pipelines with dynamic data require a wrapper accepting literal arguments.
    - `checks.changed` runs this repo's linters and tests on changed files, each with `when`
      patterns for the files it covers, `cwd` where the command must run, `{files}` where it
      takes file paths and `{tests}` where it takes test paths. A check with `{tests}` runs
@@ -56,8 +58,8 @@ of those files yourself either.
      print(os.path.dirname(<package>.__file__))\"" }`. Do the same for any language whose
      tooling resolves the code through an installed or linked copy.
    - `worktree_links` lists the ignored folders a fresh checkout needs to run those checks
-     (dependency folders such as `node_modules` or `.venv`, and ignored config files such as
-     `.env`), only those that exist. Only what git ignores is linked; the script says so for
+     (dependency folders such as `node_modules` or `.venv`, and ignored test fixtures), only those that exist. Never copy .env or credentials by default. Ask before
+     copying any sensitive file. Only what git ignores is linked; the script says so for
      any other entry.
    - `base_branch` is the branch new work starts from.
    Keep commands that need a running service or a database out of `checks` unless the repo's
@@ -78,22 +80,10 @@ of those files yourself either.
      (test policy, migrations, areas not to touch) belong in `CLAUDE.md` or `AGENTS.md`, or in
      `notes` in `config.json`, and `/queue-options` changes the settings. If the coordinator
      resumed or started anything, one line on that.
-   - **Welcome**, exactly this text, with <max_workers> replaced by the number in the config:
-
-   > **The task queue is ready.** This session is now the queue coordinator. Describe work
-   > in plain words and it becomes a task; up to <max_workers> background workers each do
-   > one on its own branch, in its own worktree, while your working tree stays as it is.
-   >
-   > - **Add work:** just describe it, one message or many. `/qw <task>` starts one right
-   >   away, ahead of the line.
-   > - **Status:** ask "status". Workers' questions come to you here.
-   > - **Merge:** "merge everything done" puts finished work on a `batch/<name>` branch for
-   >   you to try. Merging into your main branch and pushing stay yours.
-   > - **Before closing this session:** `/queue-close`. Running work is saved and resumes
-   >   with the next `/queue-start`.
-   > - **More:** `/queue-help`.
-   >
-   > Run this session in auto mode (Shift+Tab), or with permission rules that let workers
-   > edit files and run checks, so they do not stop for prompts.
+   - **Welcome** in a few lines with the actual slot count, base, selected checks, full suite
+     and shared folders. Offer a first task using /qw, /queue-doctor and /queue-preview,
+     then mention /queue-close and /queue-help. Leave master context for after the first task.
+     Explain that automatic usage monitoring and Foresight nudges need the running pane.
+     Start sessions from the repository root. Use permission rules appropriate to the project.
 
 Change nothing else in the repo.

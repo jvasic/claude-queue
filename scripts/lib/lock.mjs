@@ -1,100 +1,70 @@
-// The coordinator lock: .claude/queue/.running. It stops two coordinators from running at
-// once. The coordinator refreshes it (each edit, each prompt, and every minute from the pane);
-// one not refreshed for lock_stale_hours is ignored. The SessionEnd hook releases it.
-//
-// .claude/queue/.runner-session names the coordinator's session, so that its end (and only its
-// end) releases the lock. `lock acquire` writes it from CLAUDE_CODE_SESSION_ID, which Claude
-// Code passes to the commands it runs; the pane writes it too when it sees its own session's
-// acquire succeed, for builds without that variable.
+// .running identifies the lease. A pane only touches that lease's own heartbeat,
+// so an old timer cannot recreate a released lock or refresh its successor.
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-
 import { loadConfig } from './config.mjs'
-import { queueDir } from './repo.mjs'
+import { exclusive, exists, queueDir, QueueError, atomicWrite } from './repo.mjs'
 
-export function lockPath(root) {
-  return path.join(queueDir(root), '.running')
-}
+export const lockPath = root => path.join(queueDir(root), '.running')
+export const markerPath = root => path.join(queueDir(root), '.runner-session')
+const heartbeat = (root, lease) => path.join(queueDir(root), '.heartbeat-' + lease)
+export const serialized = (root, fn) => exclusive(path.join(queueDir(root), '.transition'), fn)
 
-export function markerPath(root) {
-  return path.join(queueDir(root), '.runner-session')
-}
-
-function maxAge(root) {
-  return Number(loadConfig(root).lock_stale_hours) * 3600 * 1000
+export function ownership(root) {
+  const file = lockPath(root)
+  if (!exists(file)) return null
+  const raw = fs.readFileSync(file, 'utf8').trim()
+  const marker = exists(markerPath(root)) ? fs.readFileSync(markerPath(root), 'utf8').trim() : ''
+  const lease = /^[0-9a-f-]{36}$/.test(raw) ? raw : ''
+  const beat = heartbeat(root, lease)
+  const time = Math.max(fs.statSync(file).mtimeMs, lease && exists(beat) ? fs.statSync(beat).mtimeMs : 0)
+  return { lease, owner: marker, time }
 }
 
 export function isFresh(root, now = Date.now()) {
-  try {
-    return now - fs.statSync(lockPath(root)).mtimeMs < maxAge(root)
-  } catch {
-    return false
-  }
+  const held = ownership(root)
+  return !!held && now - held.time < Number(loadConfig(root).lock_stale_hours) * 3600000
 }
 
-// Creates the lock file only if no file is there: of two sessions acquiring at once, one wins.
-function create(p) {
-  try {
-    fs.writeFileSync(p, new Date().toISOString() + '\n', { flag: 'wx' })
-    return true
-  } catch (e) {
-    if (e.code === 'EEXIST') return false
-    throw e
-  }
+export function assertOwner(root, opts = {}, required = true) {
+  const held = ownership(root)
+  if (!held && !required && !opts.lease) return
+  const session = process.env.CLAUDE_CODE_SESSION_ID || opts.session
+  if (!held || (held.owner ? session !== held.owner : !opts.lease) ||
+      (opts.lease && opts.lease !== held.lease)) throw new QueueError('not the coordinator for this lease')
+  return held
 }
 
-// A stale lock is moved aside by rename, which only one process can do to a given file. If
-// the file moved aside turns out not to be the stale one (another session replaced it in
-// between), it is put back and the lock counts as taken.
-function takeOverStale(root, p) {
-  let seen
-  try {
-    seen = fs.statSync(p).mtimeMs
-  } catch {
-    return create(p)
-  }
-  if (Date.now() - seen < maxAge(root)) return false
-  const aside = `${p}.stale-${process.pid}-${Date.now()}`
-  try {
-    fs.renameSync(p, aside)
-  } catch {
-    return false
-  }
-  if (fs.statSync(aside).mtimeMs !== seen) {
-    try {
-      fs.renameSync(aside, p)
-    } catch {}
-    return false
-  }
-  fs.rmSync(aside, { force: true })
-  return create(p)
-}
-
-// Returns [line to print, exit code].
-export function lock(root, action, env = process.env) {
-  loadConfig(root) // fails with how to set the repository up
-  const p = lockPath(root)
-  switch (action) {
-    case 'status':
-      return isFresh(root) ? ['LOCKED', 1] : ['UNLOCKED', 0]
-    case 'acquire': {
-      fs.mkdirSync(path.dirname(p), { recursive: true })
-      if (!create(p) && !takeOverStale(root, p)) return ['LOCKED', 1]
-      const session = env.CLAUDE_CODE_SESSION_ID ?? ''
-      if (session !== '') fs.writeFileSync(markerPath(root), session + '\n')
+export function lock(root, action, env = process.env, opts = {}) {
+  loadConfig(root)
+  if (action === 'status') return isFresh(root) ? ['LOCKED', 1] : ['UNLOCKED', 0]
+  const session = env.CLAUDE_CODE_SESSION_ID || opts.session || ''
+  return serialized(root, () => {
+    const old = ownership(root)
+    if (action === 'acquire') {
+      if (isFresh(root)) return ['LOCKED', 1]
+      const lease = randomUUID()
+      if (old) fs.unlinkSync(lockPath(root))
+      if (session) atomicWrite(markerPath(root), session + '\n')
       else fs.rmSync(markerPath(root), { force: true })
-      return ['ACQUIRED', 0]
+      fs.writeFileSync(lockPath(root), lease + '\n', { flag: 'wx' })
+      if (old?.lease) fs.rmSync(heartbeat(root, old.lease), { force: true })
+      return ['ACQUIRED ' + lease, 0]
     }
-    case 'refresh':
-      // Only a held lock is refreshed: a refresh after a release must not take the lock again.
-      if (!fs.existsSync(p)) return ['NOT HELD', 1]
-      fs.writeFileSync(p, new Date().toISOString() + '\n')
+    if (!old) return ['NOT HELD', 1]
+    if (action === 'recover') {
+      if (!opts.lease || old.lease !== opts.lease || isFresh(root)) throw new QueueError('recovery needs the matching stale lease')
+    } else assertOwner(root, { ...opts, session })
+    if (action === 'refresh') {
+      const t = new Date()
+      fs.utimesSync(lockPath(root), t, t)
       return ['REFRESHED', 0]
-    case 'release':
-      fs.rmSync(p, { force: true })
-      fs.rmSync(markerPath(root), { force: true })
-      return ['RELEASED', 0]
-    default:
-      return [`unknown lock action: ${action} (status, acquire, refresh, release)`, 2]
-  }
+    }
+    if (!['release','recover'].includes(action)) throw new QueueError('unknown lock action')
+    fs.unlinkSync(lockPath(root))
+    fs.rmSync(markerPath(root), { force: true })
+    if (old.lease) fs.rmSync(heartbeat(root, old.lease), { force: true })
+    return ['RELEASED', 0]
+  })
 }

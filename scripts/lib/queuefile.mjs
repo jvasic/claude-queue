@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { queueDir } from './repo.mjs'
+import { QueueError, queueDir } from './repo.mjs'
 
 export function parseQueue(text) {
   const found = []
@@ -15,10 +15,16 @@ export function parseQueue(text) {
     const head = lines.find(l => !l.startsWith('>'))
     if (head === undefined) return
     const m = /^\[([a-z ]+)\]\s*(.*)$/i.exec(head)
-    const task = { title: m?.[2] ?? head, tag: m?.[1]?.toLowerCase() ?? '', notes: {} }
-    for (const line of lines) {
+    const task = { title: m?.[2] ?? head, tag: m?.[1]?.toLowerCase() ?? '', notes: Object.create(null) }
+    for (const line of lines.slice(lines.indexOf(head) + 1)) {
       const note = /^>\s*([a-z-]+):\s*(.*)$/i.exec(line)
-      if (note) (task.notes[note[1].toLowerCase()] ??= []).push(note[2].trim())
+      if (!note) break
+      const key = note[1].toLowerCase()
+      if (task.notes[key] && !['question','answer','done','remains'].includes(key)) task.invalid = 'duplicate ' + key
+      task.notes[key] ??= []
+      task.notes[key].push(note[2].trim())
+      if (key === 'question') task.question = note[2].trim()
+      if (key === 'answer') delete task.question
     }
     if (task.tag !== 'notes') found.push(task)
   }
@@ -30,11 +36,14 @@ export function parseQueue(text) {
   return found
 }
 
-export function readQueue(root) {
+export function readQueue(root, { optional = false, requireContent = false } = {}) {
   try {
-    return parseQueue(fs.readFileSync(path.join(queueDir(root), 'queue.md'), 'utf8'))
-  } catch {
-    return []
+    const text = fs.readFileSync(path.join(queueDir(root), 'queue.md'), 'utf8')
+    if (requireContent && !text.trim()) throw new QueueError('empty queue file')
+    return parseQueue(text)
+  } catch (e) {
+    if (optional && e.code === 'ENOENT') return []
+    throw new QueueError('cannot read queue.md: ' + e.message)
   }
 }
 

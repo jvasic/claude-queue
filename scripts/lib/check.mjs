@@ -35,7 +35,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { loadConfig } from './config.mjs'
-import { QueueError, currentBranch, exists, git, isInside, queueDir, toPosix } from './repo.mjs'
+import { QueueError, atomicWrite, canonical, commitAt, currentBranch, exists, git, gitOk, readJson, saveJson, isInside, queueDir, toPosix } from './repo.mjs'
 import { readRecord, slugOf } from './worktree.mjs'
 
 const DETAIL_LINES = 40
@@ -84,33 +84,43 @@ export function matches(file, patterns) {
 
 // Changed files and the changed line numbers per file, against the base commit.
 export function changes(wt, mergeBase) {
-  const lines = s => s.split(/\r?\n/).filter(x => x !== '')
-  const diffNames = lines(git(['-c', 'core.quotePath=false', 'diff', '--name-only', mergeBase], wt).out)
-  const untracked = lines(
-    git(['-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard'], wt).out,
-  )
-  const files = [...new Set([...diffNames, ...untracked])].sort()
-  const changedLines = new Map()
-  let current = null
-  for (const l of git(['-c', 'core.quotePath=false', 'diff', '-U0', mergeBase], wt).out.split(/\r?\n/)) {
-    const head = /^\+\+\+ b\/(.+)$/.exec(l)
-    if (head) {
-      current = head[1]
-      if (!changedLines.has(current)) changedLines.set(current, new Set())
-      continue
+  const paths = args => gitOk(args, wt).split('\0').filter(Boolean)
+  const tracked = paths(['diff', '--name-only', '--no-renames', '-z', mergeBase, '--'])
+  const untracked = paths(['ls-files', '--others', '--exclude-standard', '-z'])
+  const files = [...new Set([...tracked, ...untracked])].sort()
+  // Only ask for hunks for files a linter actually reports. Git's display
+  // headers may be quoted, tab terminated or use custom prefixes.
+  const cache = new Map()
+  function changed(file, line) {
+    if (!cache.has(file)) {
+      const patch = gitOk(['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv',
+        '--no-renames', '--no-color', '-U0', mergeBase, '--', file], wt)
+      cache.set(file, Array.from(patch.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm),
+        ([, start, size]) => [Number(start), Number(size ?? 1)]))
     }
-    const hunk = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(l)
-    if (current && hunk) {
-      const start = Number(hunk[1])
-      const n = hunk[2] === undefined ? 1 : Number(hunk[2])
-      for (let i = start; i < start + n; i++) changedLines.get(current).add(i)
-    }
+    return cache.get(file).some(([start, size]) => line >= start && line < start + size)
   }
-  return { files, untracked: new Set(untracked), changedLines }
+  return { files, untracked: new Set(untracked), changed }
 }
 
-function quote(arg) {
-  return /^[A-Za-z0-9_./:@=+-]+$/.test(arg) ? arg : `"${arg.replace(/"/g, '\\"')}"`
+// Fixed, trusted commands retain shell support. Paths from Git and test
+// selectors are always separate argv entries, even in old simple templates.
+function commandParts(run) {
+  if (Array.isArray(run)) return run
+  if (!/\{(files|files_file|tests)\}/.test(run)) return run
+  if (!/^[\w ./\\:=@{},+-]+$/.test(run)) throw new QueueError('use a run array for complex commands with placeholders')
+  return run.trim().split(/\s+/)
+}
+
+function invocation(command) {
+  if (typeof command === 'string') return { file: command, args: [], shell: true }
+  const [file, ...args] = command
+  if (process.platform === 'win32' && /^(npm|npx)$/i.test(file)) {
+    const launcher = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', file + '-cli.js')
+    if (!exists(launcher)) throw new QueueError('use an explicit node path to the ' + file + ' launcher')
+    return { file: process.execPath, args: [launcher, ...args], shell: false }
+  }
+  return { file, args, shell: false }
 }
 
 // The environment checks run in: the venv's bin first on PATH, then check_env with {worktree}
@@ -137,10 +147,11 @@ export function checkEnv(root, wt, cfg) {
 
 function run(command, cwd, env, timeoutMinutes) {
   const started = Date.now()
-  const r = spawnSync(command, {
+  const { file, args, shell } = invocation(command)
+  const r = spawnSync(file, args, {
     cwd,
     env,
-    shell: true,
+    shell,
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
     timeout: (timeoutMinutes ?? 30) * 60 * 1000,
@@ -161,10 +172,11 @@ function runToLog(command, cwd, env, timeoutMinutes, log) {
   const fd = fs.openSync(log, 'a')
   let r
   try {
-    r = spawnSync(command, {
+    const { file, args, shell } = invocation(command)
+    r = spawnSync(file, args, {
       cwd,
       env,
-      shell: true,
+      shell,
       stdio: ['ignore', fd, fd],
       timeout: (timeoutMinutes ?? 30) * 60 * 1000,
       windowsHide: true,
@@ -173,7 +185,11 @@ function runToLog(command, cwd, env, timeoutMinutes, log) {
     fs.closeSync(fd)
   }
   const secs = Math.round((Date.now() - started) / 1000)
-  const text = fs.readFileSync(log).subarray(from).toString('utf8')
+  const end = fs.statSync(log).size
+  const buf = Buffer.alloc(Math.min(65536, end - from))
+  const input = fs.openSync(log, 'r')
+  try { fs.readSync(input, buf, 0, buf.length, end - buf.length) } finally { fs.closeSync(input) }
+  const text = buf.toString('utf8')
   const out = text.split(/\r?\n/).filter(l => l.trim() !== '')
   if (r.error) out.push(`could not run: ${r.error.message}`)
   return { code: r.error ? -1 : (r.status ?? -1), secs, out }
@@ -182,11 +198,10 @@ function runToLog(command, cwd, env, timeoutMinutes, log) {
 // Runs a command whose {files} list may not fit one command line: split into as many runs as
 // needed, each with as many files as fit. The results are joined.
 function runWithFiles(template, files, cwd, env, timeoutMinutes) {
-  const quoted = files.map(quote)
-  const room = MAX_COMMAND - template.replaceAll('{files}', '').length
+  const room = MAX_COMMAND - template.join(' ').length
   const chunks = [[]]
   let used = 0
-  for (const q of quoted) {
+  for (const q of files) {
     const cur = chunks[chunks.length - 1]
     if (cur.length > 0 && used + q.length + 1 > room) {
       chunks.push([])
@@ -197,10 +212,10 @@ function runWithFiles(template, files, cwd, env, timeoutMinutes) {
   }
   const total = { code: 0, secs: 0, out: [], runs: chunks.length }
   for (const c of chunks) {
-    const r = run(template.replaceAll('{files}', c.join(' ')), cwd, env, timeoutMinutes)
+    const r = run(template.flatMap(arg => arg === '{files}' ? c : [arg]), cwd, env, timeoutMinutes)
     total.secs += r.secs
     total.out.push(...r.out)
-    if (r.code !== 0 && total.code === 0) total.code = r.code
+    if (r.code !== 0 && (total.code === 0 || r.code !== 1)) total.code = r.code
   }
   return total
 }
@@ -212,8 +227,9 @@ function onChangedLine(line, cwdAbs, wt, ch) {
   const m = LOCATION.exec(line)
   if (!m) return null
   const rel = toPosix(path.relative(wt, path.resolve(cwdAbs, m[1])))
+  if (!ch.files.includes(rel)) return null
   const n = Number(m[2])
-  return ch.untracked.has(rel) || (ch.changedLines.get(rel)?.has(n) ?? false)
+  return ch.untracked.has(rel) || ch.changed(rel, n)
 }
 
 function show(print, name, state, note, detail = []) {
@@ -241,7 +257,7 @@ function testExists(cwdAbs, name) {
 
 function splitTests(tests) {
   return (tests ?? [])
-    .flatMap(t => String(t).split(/[,\s]+/))
+    .flatMap(t => String(t).split(','))
     .map(t => t.replace(/^['"]|['"]$/g, ''))
     .filter(t => t !== '')
 }
@@ -259,7 +275,7 @@ export function importsInside(cfg, wt, env, print) {
       continue
     }
     const resolved = path.resolve(cwdAbs, where)
-    if (isInside(resolved, wt)) {
+    if (isInside(canonical(resolved), canonical(wt))) {
       show(print, c.name, 'PASS', `imports from the worktree: ${toPosix(path.relative(wt, resolved)) || '.'}`)
     } else {
       ok = false
@@ -322,15 +338,19 @@ export function check(root, { worktree, tests = [], base = '', full = false, wai
   const testList = splitTests(tests)
   const list = cfg.checks.changed ?? []
   if (list.length === 0) print('no checks configured: add some under checks.changed in .claude/queue/config.json')
+  let matched = 0
   let ran = 0
   let noTests = false
   let failed = false
   for (const c of list) {
     const hit = ch.files.filter(f => matches(f, c.when ?? []))
     if (hit.length === 0) continue
-    ran++
+    matched++
     const cwdAbs = path.resolve(wt, c.cwd ?? '.')
-    let command = c.run
+    let command = commandParts(c.run)
+    if (Array.isArray(command) && command.some(arg => /\{(files|files_file|tests)\}/.test(arg) && !/^\{(files|files_file|tests)\}$/.test(arg))) {
+      throw new QueueError('check placeholders must be whole arguments')
+    }
     if (command.includes('{tests}')) {
       const t = testList.length > 0 ? testList : splitTests([c.default_tests ?? ''])
       if (t.length === 0) {
@@ -344,7 +364,7 @@ export function check(root, { worktree, tests = [], base = '', full = false, wai
         show(print, c.name, 'FAIL', 'not run: path not found', missing.map(m => `path not found (relative to ${c.cwd ?? '.'}): ${m}`))
         continue
       }
-      command = command.replaceAll('{tests}', t.map(quote).join(' '))
+      command = command.flatMap(arg => arg === '{tests}' ? t : [arg])
     }
     const present = hit.filter(f => exists(path.join(wt, f))).map(f => toPosix(path.relative(cwdAbs, path.join(wt, f))))
     if ((command.includes('{files}') || command.includes('{files_file}')) && present.length === 0) {
@@ -354,20 +374,28 @@ export function check(root, { worktree, tests = [], base = '', full = false, wai
     let listFile = null
     if (command.includes('{files_file}')) {
       listFile = path.join(os.tmpdir(), `queue-files-${process.pid}-${Date.now()}.txt`)
-      fs.writeFileSync(listFile, present.join('\n') + '\n')
-      command = command.replaceAll('{files_file}', quote(listFile))
+      if (present.some(f => /[\r\n]/.test(f))) throw new QueueError('newline in a file list path')
+      fs.writeFileSync(listFile, present.join('\n') + '\n', { flag: 'wx' })
+      command = command.map(arg => arg === '{files_file}' ? listFile : arg)
     }
-    const r = command.includes('{files}')
-      ? runWithFiles(command, present, cwdAbs, env, c.timeout_minutes)
-      : run(command, cwdAbs, env, c.timeout_minutes)
-    if (listFile) fs.rmSync(listFile, { force: true })
+    ran++
+    let r
+    try {
+      r = command.includes('{files}')
+        ? runWithFiles(command, present.map(f => f.startsWith('-') ? './' + f : f), cwdAbs, env, c.timeout_minutes)
+        : run(command, cwdAbs, env, c.timeout_minutes)
+    } finally {
+      if (listFile) fs.rmSync(listFile, { force: true })
+    }
     const runs = r.runs > 1 ? ` in ${r.runs} runs` : ''
     if (c.changed_lines_only) {
       const located = r.out.filter(l => onChangedLine(l, cwdAbs, wt, ch) !== null)
       const hits = located.filter(l => onChangedLine(l, cwdAbs, wt, ch))
-      if (r.code !== 0 && located.length === 0) {
+      const unknown = r.out.filter(l => LOCATION.test(l) && onChangedLine(l, cwdAbs, wt, ch) === null)
+      if (unknown.length || ![0, 1].includes(r.code) || (r.code !== 0 && located.length === 0) ||
+          (r.code && r.out.some(l => /fatal|exception|traceback|internal error|crash/i.test(l)))) {
         failed = true
-        show(print, c.name, 'FAIL', `exit ${r.code} with no file:line output (did it run?), ${r.secs}s${runs}`, r.out.slice(-10))
+        show(print, c.name, 'FAIL', `exit ${r.code} or unmapped diagnostic, ${r.secs}s${runs}`, r.out.slice(-10))
       } else {
         if (hits.length > 0) failed = true
         show(print, c.name, hits.length === 0 ? 'PASS' : 'FAIL', `${hits.length} on changed lines, ${located.length - hits.length} elsewhere, ${r.secs}s${runs}`, hits)
@@ -378,9 +406,10 @@ export function check(root, { worktree, tests = [], base = '', full = false, wai
       show(print, c.name, ok ? 'PASS' : 'FAIL', `${hit.length} changed file${hit.length === 1 ? '' : 's'}, ${r.secs}s${runs}${ok ? '' : `, exit ${r.code}`}`, ok ? [] : r.out.slice(-DETAIL_LINES))
     }
   }
-  if (list.length > 0 && ran === 0) print('nothing to check: no changed file matches a check')
+  if (list.length > 0 && matched === 0) print('nothing to check: no changed file matches a check')
   if (noTests) print('NOTE no tests run')
-  print(failed ? 'RESULT FAIL' : 'RESULT PASS')
+  print('executed: ' + ran + ' checks')
+  print(failed ? 'RESULT FAIL' : noTests ? 'RESULT INCOMPLETE' : ran ? 'RESULT PASS' : 'RESULT SKIPPED')
   return failed ? 1 : 0
 }
 
@@ -390,7 +419,7 @@ function runsDir(root) {
   return path.join(queueDir(root), 'runs')
 }
 
-function runFiles(root, id) {
+export function runFiles(root, id) {
   if (!/^[a-z0-9-]+$/.test(id)) throw new QueueError(`bad run id: ${id}`)
   const base = path.join(runsDir(root), id)
   return { spec: `${base}.json`, log: `${base}.log`, summary: `${base}.summary`, exit: `${base}.exit` }
@@ -400,7 +429,11 @@ function startFull(root, wt, { waitMinutes, print }) {
   const id = `full-${new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14)}-${process.pid}`
   const f = runFiles(root, id)
   fs.mkdirSync(runsDir(root), { recursive: true })
-  fs.writeFileSync(f.spec, JSON.stringify({ root, worktree: wt, started: new Date().toISOString() }, null, 2))
+  const spec = {
+    root, worktree: canonical(wt), head: commitAt(wt, 'HEAD'), started: new Date().toISOString(),
+    clean: !gitOk(['status', '--porcelain', '--untracked-files=all'], wt),
+  }
+  saveJson(f.spec, spec)
   fs.writeFileSync(f.log, '')
   const child = spawn(process.execPath, [SCRIPT, 'check-run', id], {
     cwd: root,
@@ -408,6 +441,8 @@ function startFull(root, wt, { waitMinutes, print }) {
     stdio: 'ignore',
     windowsHide: true,
   })
+  if (!child.pid) throw new QueueError('could not launch the full suite')
+  saveJson(f.spec, { ...spec, pid: child.pid })
   child.unref()
   print(`full suite started in the background: ${id}`)
   print(`log: ${f.log}`)
@@ -418,29 +453,54 @@ function sleep(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
+export function runState(root, id) {
+  const f = runFiles(root, id)
+  const spec = readJson(f.spec)
+  if (!spec) throw new QueueError('no full-suite run ' + id)
+  const progress = fs.statSync(f.log).mtime.toISOString()
+  let state = 'RUNNING'
+  if (exists(f.exit)) {
+    const code = fs.readFileSync(f.exit, 'utf8').trim()
+    state = code === '0' ? 'PASS' : code === '2' ? 'INCOMPLETE' : 'FAIL'
+  } else {
+    try {
+      if (!spec.pid) throw new Error('no pid')
+      process.kill(spec.pid, 0)
+    } catch (e) {
+      if (e.code !== 'EPERM') state = 'INTERRUPTED'
+    }
+  }
+  return { ...spec, state, progress, log: f.log }
+}
+
 // Waits for a background full-suite run. Exit code: its result, or 3 while it still runs.
 export function waitFull(root, id, { waitMinutes = 8, print = console.log } = {}) {
   const f = runFiles(root, id)
   if (!exists(f.spec)) throw new QueueError(`no full-suite run ${id}`)
   const until = Date.now() + Number(waitMinutes) * 60 * 1000
-  while (!exists(f.exit) && Date.now() < until) sleep(2000)
+  while (!exists(f.exit) && Date.now() < until && runState(root, id).state === 'RUNNING') sleep(1000)
+  const { state } = runState(root, id)
+  if (state === 'INTERRUPTED') {
+    print('RESULT INTERRUPTED ' + id + ' log: ' + f.log)
+    return 1
+  }
   if (!exists(f.exit)) {
     print(`RUNNING ${id}: still going after ${waitMinutes} min; log: ${f.log}`)
     print(`Wait again with: node "${SCRIPT}" check --wait ${id}`)
     return 3
   }
-  const code = Number(fs.readFileSync(f.exit, 'utf8').trim())
   for (const l of fs.readFileSync(f.summary, 'utf8').split(/\r?\n/)) if (l !== '') print(l)
   print(`log: ${f.log}`)
-  print(code === 0 ? 'RESULT PASS' : 'RESULT FAIL')
-  return code === 0 ? 0 : 1
+  print('RESULT ' + state)
+  return state === 'PASS' ? 0 : 1
 }
 
 // The background process itself: runs import_checks and checks.full, writing every command's
 // output to the log and a short summary beside it, then the exit code.
 export function runFull(root, id) {
   const f = runFiles(root, id)
-  const { worktree: wt } = JSON.parse(fs.readFileSync(f.spec, 'utf8'))
+  const { worktree: wt, head } = JSON.parse(fs.readFileSync(f.spec, 'utf8'))
+  let empty = false
   const summary = []
   const say = l => summary.push(l)
   let failed = false
@@ -449,7 +509,8 @@ export function runFull(root, id) {
     const env = checkEnv(root, wt, cfg)
     const list = cfg.checks.full ?? []
     say(`full suite: ${list.length} command${list.length === 1 ? '' : 's'}`)
-    if (list.length === 0) say('nothing to run: checks.full is empty in .claude/queue/config.json')
+    empty = list.length === 0
+    if (empty) say('nothing to run: checks.full is empty in .claude/queue/config.json')
     if (!importsInside(cfg, wt, env, say)) failed = true
     else {
       for (const c of list) {
@@ -466,6 +527,10 @@ export function runFull(root, id) {
     failed = true
     say(`could not run the full suite: ${e.message}`)
   }
-  fs.writeFileSync(f.summary, summary.join('\n') + '\n')
-  fs.writeFileSync(f.exit, failed ? '1\n' : '0\n')
+  if (git(['rev-parse','HEAD'], wt).out !== head) {
+    failed = true
+    say('worktree HEAD changed while checks ran')
+  }
+  atomicWrite(f.summary, summary.join('\n') + '\n')
+  atomicWrite(f.exit, failed ? '1\n' : empty ? '2\n' : '0\n')
 }

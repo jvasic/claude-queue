@@ -19,6 +19,9 @@ ADD WORK   Just describe it. Or /qw <task> (start now), /qw N <task> (split betw
            workers), /qw <session>: <task> (send to another open session).
 ANSWER     The coordinator brings workers' questions to you; reply in the chat.
 STATUS     Ask "status". /queue-panel opens the live pane.
+PREVIEW    /queue-preview [branch or task ID] shows results, evidence and how to try them.
+DOCTOR     /queue-doctor inspects locks, workers, checks and interrupted merges read-only.
+SCOPE      Name another folder for direct work, or request research without a checkout.
 HOLD       "Keep it for later" holds a task. "Cancel it" skips it.
 CONTRACT   /queue-contract <what to build>: a strong model writes the spec, you approve it,
            workers build it, review swarms check it; you're asked only what it leaves open.
@@ -26,9 +29,8 @@ REVIEW     /queue-review [batch]: cheap, fast reviewers check a batch in paralle
            the app; workers fix what they find and the fixed parts are reviewed again.
 CONTEXT    master_context (/queue-options) points at a file or folder about the company:
            people, goals, roadmap. The coordinator asks at start when none is set.
-FORESIGHT  Experimental, off by default (foresight in /queue-options). At night, when the
-           queue is quiet and you're away, the coordinator does the next thing you'd want,
-           on its own branch, within a usage budget; you get a summary when you're back.
+FORESIGHT  /queue-options foresight off, suggest or build. Defaults to off. Suggestions
+           are ideas only. Builds stay on separate branches until you accept them.
 MERGE      Say "merge everything done" (goes into a batch branch), or /queue-merge <branch>.
 CLEAR      /queue-clear (merged and cancelled tasks). /queue-clear all also takes unmerged.
 LIMITS     When the 5-hour or weekly usage limit reaches 95% (usage_pause_percent in
@@ -44,8 +46,8 @@ The full command names carry the plugin's prefix (/task-queue:queue-start); the 
 names work when no other command uses them.
 
 RULES      Nothing is pushed unless you say so.
-           Workers use their own branches and worktrees, never your main working tree; a
-           hook holds them to it (a task you mark free is exempt).
+           Workers use isolated branches by default. Explicit folder grants are task-specific.
+           Hooks check file tools and common Git operations. Shell writes are not sandboxed.
            The queue lives in .claude/queue/, out of git; no tracked file is changed.
            A refused permission stops the work and comes to you; nothing works around it.
            Close the session with /queue-close, not by just closing it.

@@ -2,9 +2,7 @@
   "_comment": "Example for a repo with a Python backend/ and a TypeScript frontend/. ruff counts only errors on changed lines, for a codebase that carries old ones. check_env puts the worktree first on PYTHONPATH, so a package installed in editable mode is tested from the worktree; /queue-init adds an import check with the package name.",
   "worktree_links": [
     ".venv",
-    "backend/.env",
-    "frontend/node_modules",
-    "frontend/.env"
+    "frontend/node_modules"
   ],
   "venv": ".venv",
   "check_env": {
@@ -18,7 +16,7 @@
           "backend/**/*.py"
         ],
         "cwd": "backend",
-        "run": "ruff check {files}",
+        "run": ["ruff","check","{files}"],
         "changed_lines_only": true
       },
       {
@@ -27,7 +25,7 @@
           "backend/**/*.py"
         ],
         "cwd": "backend",
-        "run": "python -m pytest -q {tests}"
+        "run": ["python","-m","pytest","-q","{tests}"]
       },
       {
         "name": "typecheck",
@@ -43,7 +41,7 @@
           "frontend/**/*.{ts,tsx}"
         ],
         "cwd": "frontend",
-        "run": "npx eslint --quiet {files}"
+        "run": ["npx","eslint","--quiet","{files}"]
       }
     ],
     "full": [
