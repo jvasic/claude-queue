@@ -70,7 +70,7 @@ The short names work as long as no other command uses them.
 
 | Command | What it does |
 | --- | --- |
-| `/queue-init` | Sets the repository up: `.claude/queue/` with `config.json`, `queue.md`, `log.md`; two lines in `.git/info/exclude`; checks fitted to the repo. Then starts the coordinator. Changes no tracked file. Moves a 0.1 `claude-queue/` folder. In a repository that is already set up it changes nothing. |
+| `/queue-init` | Creates `.claude/queue/` with `config.json`, `queue.md`, `notes.md`, `log.md` and `merged.md`. Updates `.git/info/exclude`, fits checks to the repo and starts the coordinator. Moves a 0.1 `claude-queue/` folder. Setup leaves initialized repositories and tracked files alone. |
 | `/queue-start` | Makes the session the coordinator. `/queue-coordinator` is the same. |
 | `/qw <task>` | Starts a worker on the task now, ahead of the waiting ones. `/qw N <task>` splits the work between N workers. `/qw <session>: <task>` sends it to another open session and relays the answer. |
 | `/queue-contract <what to build>` | Has a strong-model worker write a contract, the spec for a large project. Once you approve it, the coordinator builds it with workers, merges, and runs review swarms at milestones, asking you only what the contract leaves open. |
@@ -103,6 +103,10 @@ you ──> coordinator session ──> .claude/queue/queue.md
   every minute from the pane; one not refreshed for `lock_stale_hours` is ignored, and the
   lock is released when the coordinator's session ends. It does not write code itself, which
   keeps its own context small.
+- **Coordinator notes** live in `.claude/queue/notes.md`. On the first `/queue-start`
+  after upgrading, the coordinator backs up the old queue as `queue.md.bak` and moves
+  inline notes into the new file. Start and close check the 3,000-character target.
+  Finished work goes in `log.md`. See [the queue files](docs/queue-format.md).
 - **Workers** are background subagents. Each creates its worktree with the plugin's script
   (linking the ignored `worktree_links` such as `.venv` or `node_modules` from the main tree,
   and recording the commit it starts from), implements, reviews its own diff, runs the
@@ -268,9 +272,11 @@ task to push or work in the main tree (a release, a cleanup), tell the coordinat
 
 The scripts add a few guarantees of their own:
 
-- Each task worktree has a commit guard (a per-worktree `core.hooksPath`) that refuses `.env`
-  files (`.env.example` and the like excepted) and anything linked from the main tree; the
-  repository's own hooks still run after it.
+- Each task worktree has a `pre-commit` guard that refuses `.env` files (except examples
+  and templates) and anything linked from the main tree. The repository's own pre-commit
+  hook runs after the checks pass. Creation and resume install wrappers for other executable
+  repository hooks and repair any saved path pointing back to the guard. Resume an existing
+  worktree to pick up newly added hook names.
 - Only what git ignores is linked or copied into a worktree.
 - A new task never takes over an existing branch: `worktree create` refuses one unless the
   worker resumes the task whose `> branch:` line names it.

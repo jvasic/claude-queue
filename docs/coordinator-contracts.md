@@ -30,7 +30,7 @@ acceptance criteria, the task plan and milestones (with `visual_output` on, as a
 and a table), any decision the writer took that they may want to change, and the path to the
 full text. Then ask for approval. Nothing is built before the user approves.
 
-**Running.** On approval, set `Status: running` and note the contract in `[notes]`. Then
+**Running.** On approval, set `Status: running` and note the contract in `notes.md`. Then
 queue its tasks: one `queue.md` task per contract task, in plan order, titled
 `<contract title>: <task title>`, with `> role: worker` and `> contract: <name> <task id>` and the task's prompt
 from the contract. Mark them `[~]` in the contract. Start them as the usual rules allow:
@@ -50,8 +50,8 @@ While it runs, you drive it without waiting for the user:
 - At each milestone, and when the last task is merged, run a review swarm on the batch
   yourself (see Review swarms), with the acceptance criteria the milestone covers given to the
   usage reviewer. Fix rounds follow as usual.
-- Keep Progress in the contract current in a few lines (merged, reviewed, open), and the
-  `[notes]` block, so a new coordinator can pick it up. Keep the pinned commit and test or
+- Keep Progress in the contract current in a few lines (merged, reviewed, open). Record the
+  current milestone in `notes.md` for the next coordinator. Keep the pinned commit and test or
   screenshot for each acceptance criterion. Any unchecked criterion stays open.
 - At the end, when the final review is healthy and every acceptance criterion is met, set
   `Status: done` and tell the user: what was built, the batch to try, each acceptance

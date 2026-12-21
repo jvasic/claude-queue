@@ -262,7 +262,8 @@ test('init: creates .claude/queue/, writes only .git/info/exclude, changes no tr
   assert.equal(cfg.safety_hooks, true)
   assert.equal(cfg.checks.changed[0].name, 'ruff')
   assert.ok(cfg.worktree_links.includes('frontend/node_modules'))
-  assert.match(fs.readFileSync(q(root, 'queue.md'), 'utf8'), /^---\n\[notes\]/)
+  assert.equal(fs.readFileSync(q(root, 'queue.md'), 'utf8'), '# Task queue\n\n---\n')
+  assert.equal(fs.readFileSync(q(root, 'notes.md'), 'utf8'), '# Coordinator notes\n\n')
   assert.ok(fs.existsSync(q(root, 'log.md')))
   assert.ok(fs.existsSync(q(root, 'merged.md')))
   assert.match(exclude(root), /^\/\.claude\/queue\/$/m)
@@ -304,6 +305,7 @@ test('init in a set-up repo names what is missing and restores none of it', () =
   assert.deepEqual(r.out.split(/\r?\n/), [
     `ALREADY INITIALIZED ${q(root)}`,
     'missing .claude/queue/queue.md',
+    'missing .claude/queue/notes.md',
     'missing .claude/queue/log.md',
     'missing .claude/queue/merged.md',
     'missing /.claude/queue/ in .git/info/exclude (git does not ignore it)',

@@ -117,10 +117,12 @@ export function parseQueue(text: string): QueueTask[] {
       if (key === 'answer') openQuestion = undefined
     }
     if (openQuestion) task.question = openQuestion
-    // The [notes] block is the coordinator's own notes, never a task: not listed, not counted.
+    // Older queues keep coordinator notes inline.
     if (task.tag !== 'notes') found.push(task)
   }
-  for (const line of text.split(/\r?\n/)) {
+  const lines = text.split(/\r?\n/)
+  if (lines[0]?.trim() === '# Task queue') lines.shift()
+  for (const line of lines) {
     if (line.trim() === '---') flush()
     else block.push(line)
   }

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.1
+
+- Fixed recursive Git hooks on worktree resume. Re-running `worktree create --resume`
+  repairs the saved hooks path. The guard now reads configuration once per commit and
+  installs extra wrappers only for executable repository hooks.
+- Moved coordinator notes to `notes.md` and added headings to both files so Claude can
+  edit long notes in auto mode. The first `/queue-start` backs up old queues as
+  `queue.md.bak` and preserves task bytes. Start and close check the 3,000-character target.
+
 ## 0.6.0
 
 - Added two read-only skills. /queue-doctor inspects queue health and recovery needs.

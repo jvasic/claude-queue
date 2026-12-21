@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { after, test } from 'node:test'
@@ -97,8 +98,73 @@ test('an existing branch is reused only with --resume, for the task whose branch
   assert.match(cli(['worktree', 'create', '--slug', 'export', '--resume'], root).out, /^EXISTS /m)
 })
 
+// A recursive hook must fail the test instead of hanging the entire suite.
+function boundedGit(cwd, ...args) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 30000 })
+  assert.ifError(r.error)
+  assert.equal(r.status, 0, r.stderr)
+}
+
+test('resume repairs recursive hooks and removes only obsolete generated wrappers', () => {
+  const root = setup()
+  const wt = wtOf(root, 'resume-guard')
+  const args = ['worktree', 'create', '--slug', 'resume-guard']
+  writeQueue(root, ['[paused] Guard', '> branch: queue/resume-guard'])
+  const created = cli(args, root)
+  assert.equal(created.code, 0, created.out)
+  const guard = sh(['config', '--get', 'core.hooksPath'], wt)
+  const original = () => sh(['config', '--worktree', '--get', 'queue.originalhooks'], wt)
+  const repoHooks = path.join(root, '.git', 'hooks')
+  assert.deepEqual(fs.readdirSync(guard), ['pre-commit'])
+  const stale = path.join(guard, 'post-checkout')
+  fs.copyFileSync(path.join(guard, 'pre-commit'), stale)
+  fs.writeFileSync(path.join(guard, 'pre-push'), 'user file')
+
+  // Simulate a previous run that saved the guard as its own original.
+  const alias = (process.platform === 'win32' ? guard.toUpperCase() : guard) + '/.'
+  sh(['config', '--worktree', 'queue.originalhooks', alias], wt)
+  boundedGit(wt, 'commit', '--allow-empty', '-qm', 'runtime self-check')
+  sh(['config', '--worktree', 'core.hooksPath', alias], root)
+  const resumed = cli([...args, '--resume'], wt)
+  assert.equal(resumed.code, 0, resumed.out + resumed.err)
+  assert.equal(path.relative(repoHooks, original()), '')
+  assert.equal(fs.existsSync(stale), false)
+  assert.equal(fs.readFileSync(path.join(guard, 'pre-push'), 'utf8'), 'user file')
+  boundedGit(wt, 'commit', '--allow-empty', '-qm', 'resumed')
+  boundedGit(wt, 'checkout', '--', 'README.md')
+  boundedGit(wt, 'reset', '--quiet', 'HEAD')
+  assert.equal(sh(['log', '-1', '--format=%s'], wt), 'resumed')
+})
+
+test('a saved relative hooksPath survives resume and runs executable hooks exactly once', () => {
+  const root = setup()
+  const wt = wtOf(root, 'custom')
+  const hooks = 'project hooks'
+  sh(['config', 'core.hooksPath', hooks], root)
+  writeQueue(root, ['[paused] Custom', '> branch: queue/custom'])
+  const args = ['worktree', 'create', '--slug', 'custom']
+  const created = cli(args, root)
+  assert.equal(created.code, 0, created.out)
+  const guard = sh(['config', '--get', 'core.hooksPath'], wt)
+  fs.mkdirSync(path.join(wt, hooks))
+  for (const name of ['pre-commit', 'commit-msg', 'post-commit']) {
+    fs.writeFileSync(path.join(wt, hooks, name), '#!/bin/sh\necho "' + name + ' $#" >> ran\n', { mode: 0o755 })
+  }
+  if (process.platform !== 'win32') fs.writeFileSync(path.join(wt, hooks, 'pre-push'), '#!/bin/sh\n', { mode: 0o644 })
+  sh(['config', '--worktree', 'core.hooksPath', guard], root)
+  const resumed = cli([...args, '--resume'], root)
+  assert.equal(resumed.code, 0, resumed.out + resumed.err)
+  assert.equal(sh(['config', '--worktree', '--get', 'queue.originalhooks'], wt), hooks)
+  assert.deepEqual(fs.readdirSync(guard).sort(), ['commit-msg', 'post-commit', 'pre-commit'])
+  boundedGit(wt, 'commit', '--allow-empty', '-qm', 'custom')
+  assert.deepEqual(fs.readFileSync(path.join(wt, 'ran'), 'utf8').trim().split(/\r?\n/),
+    ['pre-commit 0', 'commit-msg 1', 'post-commit 0'])
+})
+
 test('the commit guard refuses .env files and linked files, and runs the repo\'s own hook', () => {
   const root = setup()
+  fs.appendFileSync(path.join(root, '.gitignore'), 'secrets.json\n')
+  sh(['commit', '-qam', 'ignore the linked settings file'], root)
   const ran = path.join(root, 'repo-hook-ran.txt')
   const own = path.join(root, '.git', 'hooks', 'pre-commit')
   fs.writeFileSync(own, `#!/bin/sh\necho ran > "${ran.replace(/\\/g, '/')}"\nexit 0\n`)
@@ -112,6 +178,13 @@ test('the commit guard refuses .env files and linked files, and runs the repo\'s
   assert.match(c.err, /refused to commit \.env files or files linked from the main tree/)
   assert.match(c.err, /^ {2}\.env$/m)
   sh(['restore', '--staged', '.env'], wt)
+
+  sh(['add', '-f', 'secrets.json'], wt)
+  c = gitTry(['commit', '-m', 'linked'], wt)
+  assert.notEqual(c.code, 0)
+  assert.match(c.err, /^ {2}secrets\.json$/m)
+  assert.equal(fs.existsSync(ran), false, 'refused commits stop before the repository hook')
+  sh(['restore', '--staged', 'secrets.json'], wt)
 
   fs.mkdirSync(path.join(wt, 'conf'), { recursive: true })
   fs.writeFileSync(path.join(wt, 'conf', '.env.production'), 'SECRET=1\n')

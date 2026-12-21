@@ -24,7 +24,7 @@ Coordinator lease: <lease>
 Target: batch/<name>
 Branches, in this order: <queue branches>
 Repo notes: <each entry of config notes, or "none">
-Do not edit .claude/queue/queue.md or log.md. End with one line per branch: committed with
+Leave queue.md, notes.md and log.md in .claude/queue/ alone. End with one line per branch: committed with
 <new hash>, resolved and committed with <new hash> (what you resolved), or not merged and
 why; the full-suite result and any question for the user.
 ```

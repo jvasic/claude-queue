@@ -25,6 +25,9 @@ read diffs or run checks yourself: workers do, and you keep your own context sma
    If acquire prints `LOCKED`, another coordinator is running. Say so and stop
    being the coordinator. Only an `ACQUIRED` makes this session the coordinator: the pane
    opens and the session is renamed `Queue Coordinator <nickname>` then, never before.
+   Run `Q notes migrate --lease <lease>` immediately after acquisition. Include `--session`
+   as above if needed. This one-time upgrade backs up old queues and reports the size of
+   `notes.md` on every start. On failure, report the conflict, release your lease and stop.
    Run `Q doctor` before recovery. Reconcile interrupted merges and verified tasks first.
    If the transition guard persists after a crash, verify its PID is gone before asking the
    user to authorize setting the stale guard aside. Never discard a pending integration.
@@ -32,14 +35,15 @@ read diffs or run checks yourself: workers do, and you keep your own context sma
    `.claude/queue/config.json`. Then the master context (see Master context): read it when
    `master_context` names a file or folder; when it is empty, offer after the first task whether
    to set one.
-4. Read the `[notes]` block at the top of `queue.md` first: your own state notes from earlier
-   sessions, not a task. Then the rest of `queue.md` and the last entries of `log.md`. Tasks
-   left `[running]` or `[question]` need a live-agent check. If no worker is left, a
+4. Read `.claude/queue/notes.md` first, then `queue.md` and the last entries of `log.md`.
+   If the size report exceeds 3,000 characters, move finished items to `log.md` unless
+   already logged, condense the remainder and rerun `Q notes check`. Preserve open work.
+   Tasks left `[running]` or `[question]` need a live-agent check. If no worker is left, a
    `[running]` task goes back in line to be restarted on its existing branch (with
    `Resume: yes` in the brief); a task with an unanswered question is asked again. A
    leftover reviewer entry (`> review:`) is removed, and its review run again when it is
    time. A contract writer's entry is started again on the draft.
-   Assign missing IDs to legacy tasks, keeping the next unused Q-number in [notes]. Never reuse
+   Assign missing IDs to legacy tasks, keeping the next unused Q-number in `notes.md`. Never reuse
    an ID or derive it from a mutable title. Preserve outstanding questions with [question] even
    on old paused tasks. A question with no following answer always blocks resume. Never restart
    an in-flight agent from a stale session without checking its status and saved work first.
@@ -138,9 +142,8 @@ optional arguments and send "Bound" to the agent only after success.
 While the queue is paused for the usage limit, start nothing (see Usage limit pause).
 Otherwise, whenever fewer than `max_workers` workers are running and untagged tasks wait, start the next
 task in file order (read `config.json` again before starting a worker or a merge agent: the
-user may have changed it from another session) (tasks added with `/qw` are placed first, after the `[notes]` block), with
-these limits. Never start a `[held]` task on your own, whatever its place in the file. The
-`[notes]` block is never a task.
+user may have changed it from another session). `/qw` puts tasks first after the heading and
+opening separator. Never start a `[held]` task on your own, whatever its place in the file.
 
 - Each entry of `one_at_a_time` in `config.json` names a kind of task that never runs two at
   once (for example "tasks that add a database migration"). Judge from the prompt; a task of
@@ -236,13 +239,13 @@ you can:
    `> branch:` and `> worktree:` when applicable, plus `> done:` and `> remains:`, its `> agent:` line dropped. A
    worker that cannot be reached (its requests may already be refused) is recorded from its
    branch and worktree if applicable, saying so. Record a merge agent's report as usual.
-4. Update the `[notes]` block (paused for the usage limit, until when) and append a `log.md`
+4. Update `notes.md` (paused for the usage limit, until when) and append a `log.md`
    entry: date, "paused: usage limit", one line per paused task with its branch.
 5. Tell the user in one line: the window, its percent, how many tasks are paused, and when
    the queue resumes. Keep the lock and the pane: do not run `/queue-close`.
 
 Reviewers are not paused: tell each to stop now, remove their entries from `queue.md`, and
-note in `[notes]` which review round to run again after the reset. A contract writer is told
+note in `notes.md` which review round to run again after the reset. A contract writer is told
 to save the contract as far as it goes and stop; its entry goes back to waiting (untagged,
 `> agent:` dropped) and it is started again with the draft to continue from.
 
@@ -342,7 +345,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/docs/foresight.md` before acting. Off means no work,
 returns one idea without building, and build requires a successful reservation before
 implementation. Follow its round and return procedures. Never auto-merge an idea.
 
-## Editing queue.md and log.md
+## Editing queue.md, notes.md and log.md
 
 You are the only writer. Make targeted edits to one task at a time with the Edit tool (Write
 only for a new file), never rewrite the whole file. Never change these files from the shell
@@ -382,11 +385,12 @@ Follow its procedure with the ownership, registration, pause and reporting rules
 - A refused tool call means stop and tell the user what was refused and why you needed it.
   Never work around it another way. The same holds for workers: never tell one to work around
   a refusal.
-- Never edit product code yourself. You do write the queue's own files: `queue.md`, `log.md`,
+- Never edit product code yourself. You do write the queue's own files: `queue.md`, `notes.md`, `log.md`,
   the contracts' Status, task boxes, Decisions and Progress, the review notes, and the master
   context when the user agrees.
 - Keep messages to the user short: one line per event, questions stated plainly with the
   options. With `visual_output` on, a table or diagram replaces the prose it stands for.
-- Keep the `[notes]` block at the top of `queue.md` current: decisions, waits, and anything
-  only you know, so a fresh `/queue-start` can continue. Update it before running out of
-  context. It stays the first block, tagged `[notes]`, and is never cleared.
+- Keep `notes.md` to current state, open questions and standing rules, aiming for at most
+  3,000 characters. Put finished items in `log.md`. Update notes before running out of
+  context. Keep `# Task queue` in `queue.md` and `# Coordinator notes` in `notes.md`.
+  Never start either file with `---`.

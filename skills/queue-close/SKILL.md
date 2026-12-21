@@ -20,7 +20,7 @@ line and do nothing else. Verify ownership with `Q lock refresh --lease <lease>`
    is done and what remains; then stop. Wait for each to answer. Do not poll: workers report
    back. A worker that cannot be reached is recorded as unreachable.
    Reviewers (a `> review:` line) are told to stop and their entries removed: note in
-   `[notes]` which review to run again. A contract writer is told to save the contract as far
+   `notes.md` which review to run again. A contract writer is told to save the contract as far
    as it goes and stop; its entry goes back to waiting, without its `> agent:` line.
 3. **Record each unfinished task** in `queue.md`. Tag it `[paused]` and add these lines under
    the title, from the worker's answer:
@@ -34,14 +34,17 @@ line and do nothing else. Verify ownership with `Q lock refresh --lease <lease>`
    `> done:` and `> remains:` from that, saying it was unreachable. A `[question]` task keeps
    its question and answer lines and stays `[question]`, so the next coordinator asks
    again. A task that finished while you waited is handled as usual (`[done]`, log entry).
-4. **Notes and log.** Update the `[notes]` block: the state, what is paused, what waits on the
-   user (open questions, unmerged `[done]` branches). Append a `log.md` entry: date, "closed",
-   and one line per paused task with its branch.
+4. **Notes and log.** Keep the heading in `.claude/queue/notes.md` and record only current
+   state (including the next unused Q-number), open questions and standing rules. Move
+   finished items to `log.md` unless already logged. Append a dated "closed" entry there
+   with one line per paused task and its branch when applicable. Run `Q notes check` before
+   release. Aim for at most 3,000 characters. If over, condense and check again, preserving
+   unresolved issues and rules.
 5. **Release the lock:** `Q lock release --lease <lease>`.
 6. **Tell the user** it is safe to close, in one line: how many tasks are paused and that
    `/queue-start` resumes them.
 
-Release the lock only with `Q lock release --lease <lease>`, so the pane stops with it. Edit `queue.md` and
+Release the lock only with `Q lock release --lease <lease>`, so the pane stops with it. Edit `queue.md`, `notes.md` and
 `log.md` with the Edit tool only, never from the shell (`sed`, heredocs,
 `cat >>`): text with backslashes, such as a Windows path, comes out mangled. Never push, never
 `git stash`, never remove a worktree or branch of a paused task.

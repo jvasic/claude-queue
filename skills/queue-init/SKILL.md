@@ -1,6 +1,6 @@
 ---
 name: queue-init
-description: Set this repository up for the task queue, then start the queue coordinator. Creates .claude/queue/ with config.json, queue.md and log.md, keeps it and the task worktrees out of git through .git/info/exclude (no tracked file is changed), fits the checks and worktree links to this repo, shows a short quickstart, and starts the coordinator. Moves a queue set up by task-queue 0.1 (claude-queue/) to the new place. In a repository that is already set up it changes nothing. Use when the user types /queue-init.
+description: Set this repository up for the task queue, then start the queue coordinator. Creates .claude/queue/ with config.json, queue.md, notes.md, log.md and merged.md, keeps it and the task worktrees out of git through .git/info/exclude, fits checks and worktree links to this repo and shows a short quickstart. Moves a task-queue 0.1 folder (claude-queue/). Setup leaves initialized repositories and tracked files alone. Use when the user types /queue-init.
 argument-hint: "[none | python | node | mixed]"
 ---
 
@@ -17,7 +17,9 @@ of those files yourself either.
    nothing and prints `ALREADY INITIALIZED` with a `missing ...` line for any part that is
    gone and a `left as is: ...` line for leftovers of an older version. Tell the user the
    repository is already set up and that nothing was changed; list those lines for them to
-   handle by hand. Point to `/queue-options` for the settings. Then `Q lock status`: if it
+   review. A missing `notes.md` is expected on older queues. `/queue-start` creates it
+   and moves any legacy notes after acquiring the lock. Point to `/queue-options` for the
+   settings. Then `Q lock status`: if it
    prints `LOCKED`, a coordinator is already running in another session; say so and that work
    goes to it. Otherwise ask whether to start the coordinator now; if they say yes, do step 6
    and end with its usual short start summary. Stop here either way.

@@ -132,6 +132,12 @@ test('a held task is its own tag, not waiting', async () => {
   expect(tasks.filter(t => t.tag === '').length).toBe(1)
 })
 
+test('only the initial queue heading is skipped', async () => {
+  expect(parseQueue('# Task queue\n\n---\n')).toEqual([])
+  const tasks = parseQueue('# Task queue\r\n\r\n---\r\n# Task queue\r\n---\r\n[held] Later')
+  expect(tasks.map(t => t.title)).toEqual(['# Task queue', 'Later'])
+})
+
 test('the [notes] block is not a task', async () => {
   const text = [
     '---',

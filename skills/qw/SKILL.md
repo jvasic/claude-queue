@@ -53,8 +53,8 @@ If they do, start a new worker for it after all.
 Unless it goes elsewhere (above), add one task to `queue.md`, as for new work, but put it
 before every waiting task so it is the next to start, and start its worker now. If the text
 names a `[held]` task already in `queue.md`, start that one instead of adding a copy: remove
-its `[held]` tag and move it first. "First" always means after the `[notes]` block, which
-stays at the top. Say in the line if it overlaps a running task.
+its `[held]` tag and move it first. "First" means immediately after the `# Task queue`
+heading and opening `---`. Leave `notes.md` alone. Say if it overlaps a running task.
 
 `max_workers` still holds. If no slot is free, say it waits and for which running task. The
 `one_at_a_time` and dependency rules of the coordinator also still hold; say if one of them

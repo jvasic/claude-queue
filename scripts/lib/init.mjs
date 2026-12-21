@@ -1,5 +1,5 @@
 // init: sets a repository up for the queue. Creates .claude/queue/ with config.json, queue.md,
-// log.md and merged.md, and keeps .claude/queue/ and .claude/worktrees/ out of git through
+// notes.md, log.md and merged.md, and keeps .claude/queue/ and .claude/worktrees/ out of git through
 // .git/info/exclude. It never creates or edits a tracked file: no .gitignore, no CLAUDE.md, no
 // AGENTS.md. Sessions learn about the queue from the plugin's SessionStart hook instead.
 //
@@ -10,6 +10,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { DEFAULTS } from './config.mjs'
+import { NOTES_HEADING, QUEUE_HEADING } from './queuefile.mjs'
 import {
   LEGACY_QUEUE_DIR,
   QUEUE_DIR,
@@ -66,7 +67,8 @@ function writeIfMissing(file, text, lines, label) {
 }
 
 const STATE_FILES = {
-  'queue.md': '---\n[notes] Coordinator notes (read first; never a task)\nNothing yet.\n---\n',
+  'queue.md': QUEUE_HEADING + '\n\n---\n',
+  'notes.md': NOTES_HEADING + '\n\n',
   'log.md': '# Queue log\n\nOne entry per finished task, written by the coordinator, newest last.\n',
   'merged.md': '# Merged branches\n\nBranches applied by /queue-merge, newest last.\n',
 }
@@ -110,7 +112,7 @@ function leftovers(root) {
 // A repository already set up: change nothing, say so, and name any part that is missing.
 function already(root, q) {
   const lines = [`ALREADY INITIALIZED ${q}`]
-  for (const f of ['queue.md', 'log.md', 'merged.md']) {
+  for (const f of Object.keys(STATE_FILES)) {
     if (!exists(path.join(q, f))) lines.push(`missing ${toPosix(QUEUE_DIR)}/${f}`)
   }
   lines.push(...keepOut(root, { dryRun: true }))

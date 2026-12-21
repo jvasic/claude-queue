@@ -17,7 +17,7 @@ import path from 'node:path'
 
 import { loadConfig } from './config.mjs'
 import { readQueue } from './queuefile.mjs'
-import { QueueError, WORKTREE_DIR, assertLocal, canonical, commitAt, currentBranch, exists, git, gitOk, readJson, saveJson, isIgnored, queueDir, toPosix } from './repo.mjs'
+import { QueueError, WORKTREE_DIR, assertLocal, atomicWrite, canonical, commitAt, currentBranch, exists, git, gitOk, readJson, saveJson, isIgnored, isInside, queueDir, toPosix } from './repo.mjs'
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,59}$/
 
@@ -121,56 +121,73 @@ const HOOK_NAMES = [
   'pre-push', 'post-rewrite', 'reference-transaction', 'push-to-checkout', 'pre-auto-gc',
 ]
 
-const CHAIN = `orig=$(git config --get queue.originalhooks)
-[ -n "$orig" ] || orig="$(git rev-parse --git-common-dir)/hooks"
-hook="$orig/$(basename "$0")"
+const HEADER = '#!/bin/sh\n# Written by the task-queue plugin for its task worktrees. Do not edit.\n'
+const CHAIN = `[ -n "$orig" ] || orig="$(git rev-parse --git-common-dir)/hooks"
+hook="$orig/\${0##*/}"
+# Also guard older or manually edited worktree configs, including aliases and symlinks.
+if [ "$orig" -ef "\${0%/*}" ] || [ "$hook" -ef "$0" ]; then exit 0; fi
 if [ -f "$hook" ] && [ -x "$hook" ]; then exec "$hook" "$@"; fi
 exit 0
 `
 
 // Use Git's NUL-delimited output directly. In particular a rename out of
 // the configured Foresight area must also check the removed path.
-const GUARD = `node - <<'QUEUE_GUARD'
+const GUARD = `orig=$(node - <<'QUEUE_GUARD'
 const { execFileSync } = require("node:child_process")
 const git = args => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
-function values(key) {
-  try { return git(["config", "--worktree", "--get-all", key]).trim().split("\\n").filter(Boolean) }
-  catch (e) { if (e.status === 1) return []; throw e }
-}
+const config = git(["config", "--worktree", "--null", "--list"]).split("\\0")
+const values = key => config.filter(v => v.startsWith(key + "\\n")).map(v => v.slice(key.length + 1)).filter(Boolean)
 const links = values("queue.link")
 const areas = values("queue.area")
 const inside = (file, dir) => dir === "." || file === dir || file.startsWith(dir + "/")
-const files = flags => git(["diff", "--cached", "--no-renames", "--name-only", "-z", ...flags]).split("\\0").filter(Boolean)
-const outside = areas.length ? files([]).filter(f => !areas.some(a => inside(f, a))) : []
-const blocked = files(["--diff-filter=ACMRT"]).filter(f => {
+const changes = git(["diff", "--cached", "--no-renames", "--name-status", "-z"]).split("\\0")
+const outside = [], blocked = []
+for (let i = 0; i + 1 < changes.length; i += 2) {
+  const status = changes[i], f = changes[i + 1]
+  if (areas.length && !areas.some(a => inside(f, a))) outside.push(f)
+  if (!/^[ACMRT]$/.test(status)) continue
   const name = f.split("/").pop()
-  return links.some(l => inside(f,l)) || (/^\\.env(?:$|\\.)/i.test(name) && !/^\\.env\\.(example|sample|template|dist)$/.test(name))
-})
+  if (links.some(l => inside(f,l)) || (/^\\.env(?:$|\\.)/i.test(name) && !/^\\.env\\.(example|sample|template|dist)$/.test(name))) blocked.push(f)
+}
 if (outside.length) console.error("task-queue: outside allowed Foresight areas:", outside)
 if (blocked.length) console.error("task-queue: refused to commit .env files or files linked from the main tree:\\n  " + blocked.join("\\n  "))
 if (outside.length || blocked.length) process.exit(1)
+process.stdout.write(values("queue.originalhooks").at(-1) || "")
 QUEUE_GUARD
-guard_status=$?
-[ "$guard_status" = 0 ] || exit "$guard_status"
+) || exit $?
 `
 
 function hookScript(name) {
-  const head = '#!/bin/sh\n# Written by the task-queue plugin for its task worktrees. Do not edit.\n'
-  return head + (name === 'pre-commit' ? GUARD : '') + CHAIN
+  return HEADER + (name === 'pre-commit' ? GUARD : 'orig=$(git config --worktree --get queue.originalhooks)\n') + CHAIN
 }
 
 export function hooksDir(root) {
   return path.join(queueDir(root), 'git-hooks')
 }
 
-function writeHooks(root) {
-  const dir = hooksDir(root)
+function executable(file) {
+  try {
+    fs.accessSync(file, fs.constants.X_OK)
+    return fs.statSync(file).isFile()
+  } catch (e) {
+    if (['ENOENT', 'ENOTDIR', 'EACCES'].includes(e.code)) return false
+    throw e
+  }
+}
+
+function writeHooks(root, dir, original) {
+  assertLocal(root, dir)
   fs.mkdirSync(dir, { recursive: true })
   for (const name of HOOK_NAMES) {
     const p = path.join(dir, name)
-    const text = hookScript(name)
     assertLocal(root, p)
-    if (!exists(p) || fs.readFileSync(p, 'utf8') !== text) fs.writeFileSync(p, text)
+    const old = exists(p) ? fs.readFileSync(p, 'utf8') : null
+    if (name !== 'pre-commit' && !executable(path.join(original, name))) {
+      if (old?.startsWith(HEADER)) fs.unlinkSync(p)
+      continue
+    }
+    const text = hookScript(name)
+    if (old !== text) atomicWrite(p, text)
     fs.chmodSync(p, 0o755)
     fs.accessSync(p, fs.constants.X_OK)
   }
@@ -181,23 +198,37 @@ export function installGuard(root, wt, linked, areas = []) {
   if (git(['config', '--get', 'core.worktree'], root).out !== '') {
     throw new QueueError('commit guard unavailable: core.worktree is set')
   }
-  // The repository's own hooks folder, read before this worktree gets its own setting.
-  const original = git(['config', '--get', 'core.hooksPath'], root).out
   if (git(['config', '--get', 'extensions.worktreeConfig'], root).out !== 'true') {
     const r = git(['config', 'extensions.worktreeConfig', 'true'], root)
     if (r.code !== 0) throw new QueueError('commit guard unavailable: ' + r.err)
   }
-  writeHooks(root)
+  // The main tree can itself point at the guard. Never chain back into a generated
+  // directory, even via a relative path, junction or different drive-letter casing.
+  const guard = hooksDir(root)
+  const guardPath = canonical(guard)
+  const usable = p => p && !isInside(canonical(path.resolve(root, p)), guardPath) &&
+    (path.isAbsolute(p) || !isInside(canonical(path.resolve(wt, p)), guardPath))
+  let original = git(['config', '--path', '--get', 'core.hooksPath'], root).out
+  if (!usable(original)) {
+    original = git(['config', '--worktree', '--path', '--get', 'queue.originalhooks'], wt).out
+  }
+  // mainRoot resolves root from the common .git directory, even during resume.
+  if (!usable(original)) original = path.join(root, '.git', 'hooks')
+  const source = path.resolve(wt, original)
+  if (isInside(canonical(source), guardPath)) throw new QueueError('commit guard cannot chain to itself')
+  // A relative hooksPath can have different executable hooks on different branches.
+  const dir = path.isAbsolute(original) ? guard : path.join(guard, path.basename(wt))
+  writeHooks(root, dir, source)
   const set = (...args) => gitOk(['config', '--worktree', ...args], wt)
-  set('core.hooksPath', toPosix(hooksDir(root)))
-  if (original !== '') set('queue.originalhooks', original)
+  set('--replace-all', 'queue.originalhooks', toPosix(original))
+  set('core.hooksPath', toPosix(dir))
   for (const key of ['queue.link', 'queue.area']) {
     const unset = git(['config', '--worktree', '--unset-all', key], wt)
     if (![0, 5].includes(unset.code)) throw new QueueError(unset.err)
   }
   for (const area of areas) set('--add', 'queue.area', area)
   for (const l of linked) set('--add', 'queue.link', l)
-  if (gitOk(['config', '--get', 'core.hooksPath'], wt) !== toPosix(hooksDir(root)) ||
+  if (gitOk(['config', '--get', 'core.hooksPath'], wt) !== toPosix(dir) ||
       git(['config', '--get-all', 'queue.link'], wt).out !== linked.join('\n') ||
       git(['config', '--get-all', 'queue.area'], wt).out !== areas.join('\n')) {
     throw new QueueError('could not verify effective commit guard')

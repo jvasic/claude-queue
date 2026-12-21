@@ -6,6 +6,9 @@ import path from 'node:path'
 
 import { QueueError, queueDir } from './repo.mjs'
 
+export const QUEUE_HEADING = '# Task queue'
+export const NOTES_HEADING = '# Coordinator notes'
+
 export function parseQueue(text) {
   const found = []
   let block = []
@@ -28,7 +31,9 @@ export function parseQueue(text) {
     }
     if (task.tag !== 'notes') found.push(task)
   }
-  for (const line of text.split(/\r?\n/)) {
+  const lines = text.split(/\r?\n/)
+  if (lines[0].trim() === QUEUE_HEADING) lines.shift()
+  for (const line of lines) {
     if (line.trim() === '---') flush()
     else block.push(line)
   }

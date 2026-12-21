@@ -4,6 +4,7 @@
 //
 //   queue.mjs root                                  print the main working tree
 //   queue.mjs init [--preset none|python|node|mixed]
+//   queue.mjs notes migrate --lease <id> | notes check
 //   queue.mjs lock status|acquire|refresh|release|recover [--lease <id>]
 //   queue.mjs limit status|clear                    the usage-limit pause
 //   queue.mjs worktree create --slug <s> [--base <ref>] [--resume]
@@ -24,6 +25,7 @@ import { bind, handle, readStdin } from './lib/hooks.mjs'
 import { init } from './lib/init.mjs'
 import { limit } from './lib/limit.mjs'
 import { lock } from './lib/lock.mjs'
+import { notes } from './lib/notes.mjs'
 import { QueueError, mainRoot } from './lib/repo.mjs'
 import { check as foresightCheck } from './lib/foresight.mjs'
 import { split } from './lib/review.mjs'
@@ -32,6 +34,7 @@ import { create, createReview, link, remove, worktreePath } from './lib/worktree
 const USAGE = `usage: queue.mjs <command>
   root
   init [--preset none|python|node|mixed]
+  notes migrate --lease <id> [--session <id>] | notes check
   lock status|acquire|refresh|release|recover [--lease <id>]
   limit status|clear
   worktree create --slug <slug> [--base <ref>] [--resume] [--id <task>]
@@ -78,6 +81,7 @@ function validateArgs(cmd, words, opts) {
   const sub = words[0]
   const schemas = {
     root: [0], init: [0, 'preset'], lock: [1, 'session lease'],
+    notes: [1, sub === 'migrate' ? 'session lease' : ''],
     limit: [1], config: [sub === 'set' ? Infinity : sub === 'get' ? 2 : 1],
     worktree: [1, 'kind slug ' + (sub === 'create' ? 'base resume id' : sub === 'remove' ? 'discard' : '')],
     check: [0, opts.wait ? 'wait waitMinutes' : opts.full ? 'full worktree waitMinutes' : 'worktree tests base'],
@@ -116,6 +120,9 @@ async function main(argv) {
     for (const l of [].concat(lines)) console.log(l)
   }
   switch (cmd) {
+    case 'notes':
+      say(notes(mainRoot(), words[0], opts))
+      return 0
     case 'doctor':
       say(doctor(mainRoot()))
       return 0

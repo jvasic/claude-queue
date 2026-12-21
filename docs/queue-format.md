@@ -9,6 +9,8 @@ carry a copy, merges never see it, and no tracked file changes.
 | --- | --- |
 | `config.json` | Settings. `/queue-options` shows and changes them. |
 | `queue.md` | The tasks and their state. Written by the coordinator only. |
+| `notes.md` | Short handoff for the next coordinator. |
+| `queue.md.bak` | Original queue before the one-time notes migration, if needed. |
 | `log.md` | One entry per finished task, written by the coordinator. |
 | `merged.md` | Branches already applied by `/queue-merge`. |
 | `images/` | Images referenced by tasks (optional). |
@@ -29,18 +31,32 @@ carry a copy, merges never see it, and no tracked file changes.
 | `owners/`, `bindings/` | Worktree identity records and per-agent grants tied to an acquisition. |
 | `.heartbeat-<lease>` | The pane's refresh for a single lease. |
 
+## notes.md
+
+Start with `# Coordinator notes`. Read this file before the tasks. Keep only current state
+(including the next unused Q-number), open questions and standing rules. Aim for at most
+3,000 characters. Move finished items to `log.md`. Use targeted edits and keep both
+Markdown headings in place so that task separators cannot look like opening frontmatter.
+
+After acquiring the coordinator lock, `/queue-start` runs `Q notes migrate --lease <lease>`.
+On an old queue it backs up the original as `queue.md.bak`, moves the first `[notes]`
+block to `notes.md` and preserves the task bytes. Both parsers still ignore legacy notes.
+Conflicting files stop migration. Repeated starts report the character count without
+rewriting the files. `/queue-close` runs `Q notes check` before releasing the lock.
+Neither command truncates notes.
+
 ## queue.md
 
 The coordinator is the only writer while it holds the lock. Workers report back and it
 records the result. Edit the file by hand only when no coordinator runs.
 
-- Tasks are separated by a line containing only `---`. The file starts with `---`.
+- Start with `# Task queue`, a blank line and `---`. Keep that prefix even when empty.
+  Separate tasks with a line containing only `---`.
 - The first line of a task is its title. Everything below it is the prompt.
 - The title carries the task's state as a tag in square brackets. Untagged means waiting.
 
   | Tag | Meaning |
   | --- | --- |
-  | `[notes]` | The coordinator's own state notes, kept as the first block. Never a task: never started, never cleared, not counted. Read first by every new coordinator. |
   | `[running]` | A worker is on it. |
   | `[question]` | Its worker stopped on a question for the user and waits for the answer. |
   | `[paused]` | Set aside by `/queue-close` or the usage-limit pause, its work saved as a `WIP:` commit. Resumed first by the next coordinator, or when the limit resets. |
@@ -80,9 +96,8 @@ records the result. Edit the file by hand only when no coordinator runs.
 Example:
 
 ```
----
-[notes] Coordinator notes (read first; never a task)
-Batch billing waits for the user to try it locally.
+# Task queue
+
 ---
 [running] Billing page totals
 > id: Q1
